@@ -14,10 +14,10 @@ class MessageInput extends StatefulWidget {
   final bool isLoading;
 
   const MessageInput({
-    Key? key,
+    super.key,
     required this.onSendMessage,
     this.isLoading = false,
-  }) : super(key: key);
+  });
 
   @override
   State<MessageInput> createState() => _MessageInputState();
@@ -27,11 +27,92 @@ class _MessageInputState extends State<MessageInput> {
   final TextEditingController _textController = TextEditingController();
   File? _selectedImage;
   final ImagePicker _picker = ImagePicker();
+  bool _hasText = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _textController.addListener(_onTextChanged);
+  }
+
+  void _onTextChanged() {
+    final hasText = _textController.text.trim().isNotEmpty;
+    if (hasText != _hasText) {
+      setState(() => _hasText = hasText);
+    }
+  }
 
   @override
   void dispose() {
+    _textController.removeListener(_onTextChanged);
     _textController.dispose();
     super.dispose();
+  }
+
+  void _showImageSourceSheet() {
+    final scheme = Theme.of(context).colorScheme;
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.md,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: scheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+                ),
+              ),
+              Text(
+                Languages.labelChooseImageSource,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: scheme.primaryContainer,
+                  child: Icon(Icons.photo_library_rounded,
+                      color: scheme.onPrimaryContainer),
+                ),
+                title: const Text(Languages.labelGallery),
+                shape: RoundedRectangleBorder(
+                  borderRadius: AppSpacing.borderRadiusMd,
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _pickImage(ImageSource.gallery);
+                },
+              ),
+              ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: scheme.secondaryContainer,
+                  child: Icon(Icons.camera_alt_rounded,
+                      color: scheme.onSecondaryContainer),
+                ),
+                title: const Text(Languages.labelCamera),
+                shape: RoundedRectangleBorder(
+                  borderRadius: AppSpacing.borderRadiusMd,
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _pickImage(ImageSource.camera);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -44,7 +125,7 @@ class _MessageInputState extends State<MessageInput> {
         maxHeight: 2048,
         imageQuality: 90,
       );
-      if (pickedFile != null) {
+      if (pickedFile != null && mounted) {
         setState(() {
           _selectedImage = File(pickedFile.path);
         });
@@ -53,7 +134,13 @@ class _MessageInputState extends State<MessageInput> {
       debugPrint('Error picking image: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text(Languages.msgErrorPickingImage)),
+          SnackBar(
+            content: Text(
+              source == ImageSource.camera
+                  ? Languages.msgErrorTakingPhoto
+                  : Languages.msgErrorPickingImage,
+            ),
+          ),
         );
       }
     }
@@ -64,29 +151,48 @@ class _MessageInputState extends State<MessageInput> {
     if (text.isEmpty && _selectedImage == null) return;
     if (widget.isLoading) return;
 
-    widget.onSendMessage(text, _selectedImage);
-
+    final imageToSend = _selectedImage;
     _textController.clear();
     setState(() {
       _selectedImage = null;
+      _hasText = false;
     });
+
+    widget.onSendMessage(text, imageToSend);
   }
 
   @override
   Widget build(BuildContext context) {
-    final chatProvider = Provider.of<ChatProvider>(context);
-    if (chatProvider.preparedMessage != null) {
-      _textController.text = chatProvider.preparedMessage!;
-      chatProvider.clearPreparedMessage();
+    final prepared =
+        context.select<ChatProvider, String?>((p) => p.preparedMessage);
+    if (prepared != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _textController.text = prepared;
+        _textController.selection = TextSelection.fromPosition(
+          TextPosition(offset: _textController.text.length),
+        );
+        context.read<ChatProvider>().clearPreparedMessage();
+      });
     }
 
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final canSend = !widget.isLoading && (_hasText || _selectedImage != null);
+
     return Container(
-      padding: const EdgeInsets.all(AppSpacing.sm),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.sm,
+        AppSpacing.xs,
+        AppSpacing.sm,
+        AppSpacing.sm,
+      ),
       decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
+        color: theme.scaffoldBackgroundColor,
         border: Border(
           top: BorderSide(
-            color: Theme.of(context).dividerColor.withValues(alpha: 0.1),
+            color: scheme.outlineVariant.withValues(alpha: 0.45),
           ),
         ),
       ),
@@ -97,161 +203,196 @@ class _MessageInputState extends State<MessageInput> {
             Padding(
               padding: const EdgeInsets.only(
                 bottom: AppSpacing.sm,
+                top: AppSpacing.xs,
                 left: AppSpacing.xs,
                 right: AppSpacing.xs,
               ),
-              child: Row(
-                children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Container(
-                        height: 96,
-                        width: 96,
-                        decoration: BoxDecoration(
-                          borderRadius:
-                              BorderRadius.circular(AppSpacing.radiusMd),
-                          border: Border.all(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .primary
-                                .withValues(alpha: 0.4),
-                            width: 2,
+              child: Container(
+                padding: const EdgeInsets.all(AppSpacing.xs),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? scheme.surfaceContainer
+                      : scheme.surfaceContainerLow,
+                  borderRadius: AppSpacing.borderRadiusMd,
+                  border: Border.all(
+                    color: scheme.outlineVariant.withValues(alpha: 0.6),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          height: 68,
+                          width: 68,
+                          decoration: BoxDecoration(
+                            borderRadius:
+                                BorderRadius.circular(AppSpacing.radiusSm),
+                            border: Border.all(
+                              color: scheme.primary.withValues(alpha: 0.4),
+                              width: 1.5,
+                            ),
+                          ),
+                          child: ClipRRect(
+                            borderRadius:
+                                BorderRadius.circular(AppSpacing.radiusSm - 1),
+                            child: Image.file(
+                              _selectedImage!,
+                              fit: BoxFit.cover,
+                            ),
                           ),
                         ),
-                        child: ClipRRect(
-                          borderRadius:
-                              BorderRadius.circular(AppSpacing.radiusMd - 2),
-                          child: Image.file(
-                            _selectedImage!,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: -8,
-                        right: -8,
-                        child: Material(
-                          color: Theme.of(context).colorScheme.error,
-                          shape: const CircleBorder(),
-                          elevation: 2,
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: () => setState(() => _selectedImage = null),
-                            child: const Padding(
-                              padding: EdgeInsets.all(4),
-                              child: Icon(
-                                Icons.close,
-                                size: 16,
-                                color: Colors.white,
+                        Positioned(
+                          top: -6,
+                          right: -6,
+                          child: Material(
+                            color: scheme.error,
+                            shape: const CircleBorder(),
+                            elevation: 2,
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () =>
+                                  setState(() => _selectedImage = null),
+                              child: Padding(
+                                padding: const EdgeInsets.all(3),
+                                child: Icon(
+                                  Icons.close_rounded,
+                                  size: 14,
+                                  color: scheme.onError,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          Languages.labelImageReady,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Theme.of(context).colorScheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _selectedImage!.path
-                              .split(Platform.pathSeparator)
-                              .last,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                        ),
                       ],
                     ),
-                  ),
-                ],
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            Languages.labelImageReady,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _selectedImage!.path
+                                .split(Platform.pathSeparator)
+                                .last,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          Row(
-            children: [
-              IconButton(
-                icon: Icon(
-                  _selectedImage != null
-                      ? Icons.photo_library
-                      : Icons.add_photo_alternate_outlined,
-                  color: _selectedImage != null
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
-                ),
-                tooltip: Languages.tooltipAddImage,
-                onPressed: widget.isLoading
-                    ? null
-                    : () => _pickImage(ImageSource.gallery),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(
+              color: isDark ? scheme.surfaceContainer : scheme.surface,
+              borderRadius: BorderRadius.circular(AppSpacing.radiusXl),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.7),
               ),
-              Expanded(
-                child: TextField(
-                  controller: _textController,
-                  enabled: !widget.isLoading,
-                  maxLines: 4,
-                  minLines: 1,
-                  decoration: InputDecoration(
-                    hintText: Languages.hintTextMessage,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-                      borderSide: BorderSide.none,
-                    ),
-                    filled: true,
-                    fillColor: Theme.of(context).colorScheme.surface,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.sm,
-                    ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.18 : 0.04),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                IconButton(
+                  icon: Icon(
+                    _selectedImage != null
+                        ? Icons.photo_library_rounded
+                        : Icons.add_photo_alternate_outlined,
+                    color: _selectedImage != null
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
                   ),
-                  onSubmitted: (_) => _handleSend(),
+                  tooltip: Languages.tooltipAddImage,
+                  onPressed: widget.isLoading ? null : _showImageSourceSheet,
                 ),
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              Material(
-                color: widget.isLoading
-                    ? Theme.of(context).disabledColor
-                    : Theme.of(context).primaryColor,
-                shape: const CircleBorder(),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: widget.isLoading ? null : _handleSend,
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppSpacing.sm),
-                    child: widget.isLoading
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor:
-                                  AlwaysStoppedAnimation<Color>(Colors.white),
-                            ),
-                          )
-                        : const Icon(
-                            Icons.send_rounded,
-                            color: Colors.white,
-                            size: 20,
-                          ),
+                Expanded(
+                  child: TextField(
+                    controller: _textController,
+                    enabled: !widget.isLoading,
+                    maxLines: 5,
+                    minLines: 1,
+                    textInputAction: TextInputAction.send,
+                    decoration: const InputDecoration(
+                      hintText: Languages.hintTextMessage,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 12,
+                      ),
+                    ),
+                    onSubmitted: (_) => _handleSend(),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 4),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4, right: 2),
+                  child: AnimatedContainer(
+                    duration: AppSpacing.animFast,
+                    decoration: BoxDecoration(
+                      color: canSend
+                          ? scheme.primary
+                          : scheme.surfaceContainerHighest,
+                      shape: BoxShape.circle,
+                    ),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: canSend ? _handleSend : null,
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: widget.isLoading
+                            ? SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    scheme.primary,
+                                  ),
+                                ),
+                              )
+                            : Icon(
+                                Icons.arrow_upward_rounded,
+                                color: canSend
+                                    ? scheme.onPrimary
+                                    : scheme.onSurfaceVariant
+                                        .withValues(alpha: 0.5),
+                                size: 20,
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

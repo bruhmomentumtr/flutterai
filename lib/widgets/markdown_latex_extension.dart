@@ -46,19 +46,55 @@ class LatexBlockSyntax extends md.BlockSyntax {
   @override
   RegExp get pattern => latexBlockPattern;
 
+  static final RegExp _openTag = RegExp(r'^\s*\[\s*latex\s*\]');
+  static final RegExp _closeTag = RegExp(r'\[\s*\/\s*latex\s*\]\s*$');
+
   const LatexBlockSyntax();
 
   @override
   bool canParse(md.BlockParser parser) {
-    return pattern.hasMatch(parser.current.content);
+    final firstLine = parser.current.content;
+    if (!_openTag.hasMatch(firstLine)) {
+      return false;
+    }
+
+    String fullText = firstLine;
+    int lineCount = 1;
+    if (!_closeTag.hasMatch(fullText)) {
+      while (parser.peek(lineCount) != null) {
+        final nextLine = parser.peek(lineCount)?.content;
+        if (nextLine == null) break;
+        fullText += '\n$nextLine';
+        lineCount++;
+        if (_closeTag.hasMatch(nextLine)) break;
+      }
+    }
+
+    return pattern.hasMatch(fullText);
   }
 
   @override
   md.Node parse(md.BlockParser parser) {
-    final match = pattern.firstMatch(parser.current.content)!;
-    final latexContent = match.group(1)?.trim() ?? '';
-
+    String fullText = parser.current.content;
     parser.advance();
+
+    if (!_closeTag.hasMatch(fullText)) {
+      while (!parser.isDone) {
+        final nextLine = parser.current.content;
+        fullText += '\n$nextLine';
+        parser.advance();
+        if (_closeTag.hasMatch(nextLine)) {
+          break;
+        }
+      }
+    }
+
+    final match = pattern.firstMatch(fullText);
+    if (match == null) {
+      return md.Element('p', [md.Text(fullText)]);
+    }
+
+    final latexContent = match.group(1)?.trim() ?? '';
     return md.Element('latex', [md.Text(latexContent)]);
   }
 }
@@ -70,6 +106,13 @@ class DoubleDollarLatexBlockSyntax extends md.BlockSyntax {
 
   const DoubleDollarLatexBlockSyntax();
 
+  /// Returns true when a single line contains both an opening and closing `$$`
+  /// (e.g. `$$E = mc^2$$`), and false when the line is just the opening `$$`.
+  bool _isClosedOnSameLine(String line) {
+    final trimmed = line.trim();
+    return trimmed.length > 2 && trimmed.endsWith(r'$$');
+  }
+
   @override
   bool canParse(md.BlockParser parser) {
     // Check if the current line starts with $$
@@ -77,14 +120,13 @@ class DoubleDollarLatexBlockSyntax extends md.BlockSyntax {
       return false;
     }
 
-    // Look ahead to find the closing $$ marker
     String fullText = parser.current.content;
     int lineCount = 1;
 
-    // If $$ is not closed on the same line, look ahead
-    if (!fullText.trim().endsWith(r'$$')) {
+    // If $$ is not closed on the same line, look ahead for the closing $$
+    if (!_isClosedOnSameLine(fullText)) {
       while (parser.peek(lineCount) != null) {
-        String? nextLine = parser.peek(lineCount)?.content;
+        final nextLine = parser.peek(lineCount)?.content;
         if (nextLine == null) break;
 
         fullText += '\n$nextLine';
@@ -105,18 +147,16 @@ class DoubleDollarLatexBlockSyntax extends md.BlockSyntax {
     String fullText = parser.current.content;
     parser.advance();
 
-    // If $$ is not closed on the first line, collect lines until we find the closing marker
-    if (!fullText.trim().endsWith(r'$$')) {
+    // If $$ is not closed on the first line, collect lines until closing marker
+    if (!_isClosedOnSameLine(fullText)) {
       while (!parser.isDone) {
-        String nextLine = parser.current.content;
+        final nextLine = parser.current.content;
         fullText += '\n$nextLine';
+        parser.advance();
 
         if (nextLine.trim().endsWith(r'$$')) {
-          parser.advance();
           break;
         }
-
-        parser.advance();
       }
     }
 
@@ -147,25 +187,48 @@ class LatexElementBuilder extends MarkdownElementBuilder {
       padding: const EdgeInsets.symmetric(vertical: 8.0),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minWidth: 100,
-            maxWidth: 600,
-          ),
-          child: Math.tex(
-            textContent,
-            textStyle: textStyle,
-            mathStyle: MathStyle.display,
-            onErrorFallback: (error) {
-              debugPrint('\x1B[31m${Languages.latexErrorDebug} $error\x1B[0m');
-              return Builder(
-                builder: (context) => Text(
-                  '\x1B[31m${Languages.errorRenderingLatex} ${error.message}\x1B[0m',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+        child: Math.tex(
+          textContent,
+          textStyle: textStyle,
+          mathStyle: MathStyle.display,
+          onErrorFallback: (error) {
+            debugPrint('${Languages.latexErrorDebug}: $error');
+            return Builder(
+              builder: (context) => Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .errorContainer
+                      .withValues(alpha: 0.4),
+                  borderRadius: BorderRadius.circular(8),
                 ),
-              );
-            },
-          ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${Languages.errorRenderingLatex}: ${error.message}',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      textContent,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -191,7 +254,7 @@ class BracketLatexBlockSyntax extends md.BlockSyntax {
     int lineCount = 1;
     if (!fullText.trim().endsWith(r'\]')) {
       while (parser.peek(lineCount) != null) {
-        String? nextLine = parser.peek(lineCount)?.content;
+        final nextLine = parser.peek(lineCount)?.content;
         if (nextLine == null) break;
         fullText += '\n$nextLine';
         lineCount++;
@@ -207,13 +270,12 @@ class BracketLatexBlockSyntax extends md.BlockSyntax {
     parser.advance();
     if (!fullText.trim().endsWith(r'\]')) {
       while (!parser.isDone) {
-        String nextLine = parser.current.content;
+        final nextLine = parser.current.content;
         fullText += '\n$nextLine';
+        parser.advance();
         if (nextLine.trim().endsWith(r'\]')) {
-          parser.advance();
           break;
         }
-        parser.advance();
       }
     }
     final match = pattern.firstMatch(fullText);
@@ -283,45 +345,39 @@ class InlineLatexElementBuilder extends MarkdownElementBuilder {
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          minWidth: 50,
-          maxWidth: 500,
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: isMultiLine ? 8.0 : 4.0),
-          child: Math.tex(
-            textContent,
-            textStyle: textStyle,
-            mathStyle: mathStyle,
-            onErrorFallback: (error) {
-              debugPrint(
-                  '\x1B[31m${Languages.inlineLatexErrorDebug} $error\x1B[0m');
-              return Builder(
-                builder: (context) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '\x1B[31m${Languages.latexErrorWidget} ${error.message}\x1B[0m',
-                      style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                          fontSize: 12),
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: isMultiLine ? 6.0 : 2.0),
+        child: Math.tex(
+          textContent,
+          textStyle: textStyle,
+          mathStyle: mathStyle,
+          onErrorFallback: (error) {
+            debugPrint('${Languages.inlineLatexErrorDebug}: $error');
+            return Builder(
+              builder: (context) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${Languages.latexErrorWidget}: ${error.message}',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                      fontSize: 12,
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      // Display the original LaTeX code when there's an error
-                      '\$\$$textContent\$\$',
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '\$$textContent\$',
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
-                  ],
-                ),
-              );
-            },
-          ),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );

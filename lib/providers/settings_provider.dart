@@ -68,7 +68,7 @@ class SettingsProvider extends ChangeNotifier {
       _themeMode = _getThemeModeFromString(themeModeString);
 
       // Load API key
-      _apiKey = prefs.getString(_apiKeyKey) ?? '';
+      _apiKey = (prefs.getString(_apiKeyKey) ?? '').trim();
 
       // Load show raw format option
       _showRawFormat = prefs.getBool(_showRawFormatKey) ?? false;
@@ -76,13 +76,18 @@ class SettingsProvider extends ChangeNotifier {
       // Load dynamic colors setting
       _useDynamicColors = prefs.getBool(_useDynamicColorsKey) ?? true;
 
-      // Load chat settings
-      _temperature = prefs.getDouble(_temperatureKey) ?? defaultTemperature;
-      _maxTokens = prefs.getInt(_maxTokensKey) ?? defaultMaxTokens;
+      // Load chat settings (clamped to valid ranges)
+      _temperature =
+          (prefs.getDouble(_temperatureKey) ?? defaultTemperature).clamp(0.0, 2.0);
+      final storedMaxTokens = prefs.getInt(_maxTokensKey) ?? defaultMaxTokens;
+      _maxTokens = storedMaxTokens > 0 ? storedMaxTokens : defaultMaxTokens;
       _systemPrompt = prefs.getString(_systemPromptKey) ?? defaultSystemPrompt;
 
       // Load reasoning effort
-      _reasoningEffort = prefs.getString(_reasoningEffortKey) ?? 'none';
+      const allowedReasoning = {'none', 'low', 'medium', 'high'};
+      final storedReasoning = prefs.getString(_reasoningEffortKey) ?? 'none';
+      _reasoningEffort =
+          allowedReasoning.contains(storedReasoning) ? storedReasoning : 'none';
 
       notifyListeners();
     } catch (e) {
@@ -96,8 +101,7 @@ class SettingsProvider extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
 
       // Save theme mode
-      await prefs.setString(
-          _themeModeKey, _themeMode.toString().split('.').last);
+      await prefs.setString(_themeModeKey, _themeMode.name);
 
       // Save API key
       await prefs.setString(_apiKeyKey, _apiKey);
@@ -120,9 +124,45 @@ class SettingsProvider extends ChangeNotifier {
     }
   }
 
+  /// Atomically update multiple settings and persist once.
+  Future<void> updateSettings({
+    String? apiKey,
+    bool? showRawFormat,
+    double? temperature,
+    int? maxTokens,
+    String? systemPrompt,
+    String? reasoningEffort,
+  }) async {
+    if (apiKey != null) _apiKey = apiKey.trim();
+    if (showRawFormat != null) _showRawFormat = showRawFormat;
+    if (temperature != null) _temperature = temperature.clamp(0.0, 2.0);
+    if (maxTokens != null && maxTokens > 0) _maxTokens = maxTokens;
+    if (systemPrompt != null) _systemPrompt = systemPrompt;
+    if (reasoningEffort != null) {
+      const allowed = {'none', 'low', 'medium', 'high'};
+      if (allowed.contains(reasoningEffort)) {
+        _reasoningEffort = reasoningEffort;
+      }
+    }
+    await _saveSettings();
+    notifyListeners();
+  }
+
+  /// Atomically reset settings back to defaults.
+  Future<void> resetToDefaults() async {
+    _apiKey = '';
+    _showRawFormat = false;
+    _temperature = defaultTemperature;
+    _maxTokens = defaultMaxTokens;
+    _systemPrompt = defaultSystemPrompt;
+    _reasoningEffort = 'none';
+    await _saveSettings();
+    notifyListeners();
+  }
+
   // Set API key
   Future<void> setApiKey(String apiKey) async {
-    _apiKey = apiKey;
+    _apiKey = apiKey.trim();
     await _saveSettings();
     notifyListeners();
   }
@@ -150,13 +190,14 @@ class SettingsProvider extends ChangeNotifier {
 
   // Set temperature
   Future<void> setTemperature(double value) async {
-    _temperature = value;
+    _temperature = value.clamp(0.0, 2.0);
     await _saveSettings();
     notifyListeners();
   }
 
   // Set maximum tokens
   Future<void> setMaxTokens(int value) async {
+    if (value <= 0) return;
     _maxTokens = value;
     await _saveSettings();
     notifyListeners();

@@ -46,19 +46,21 @@ final List<Bot> defaultBots = [
 
 double defaultTemperature = 0.7;
 int defaultMaxTokens = 2048;
-String defaultSystemPrompt = """You are a helpful assistant that formats responses clearly. 
+String defaultSystemPrompt = """You are a helpful assistant that formats responses clearly.
 
-When writing mathematical expressions or equations, you MUST use LaTeX syntax in your responses.
+When writing mathematical expressions or equations, you MUST use standard LaTeX syntax in your responses:
+- For inline equations, use single dollar signs: \$equation here\$
+- For block/display equations, use double dollar signs on their own lines:
+\$\$
+equation here
+\$\$
 
-For inline equations, use: \$\$equation here\$\$
-For block equations, use: [equation here]
-
-When writing code, always use code blocks with language specification:
+When writing code, always use fenced code blocks with a language specification:
 ```python
 print("Hello World")
 ```
 
-Format all your responses with proper markdown.""";
+Format all your responses with clean, readable Markdown.""";
 
 
 const String baseUrl = 'https://openrouter.ai/api/v1';

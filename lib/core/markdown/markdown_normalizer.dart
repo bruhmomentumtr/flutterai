@@ -73,56 +73,47 @@ class MarkdownNormalizer {
     return result;
   }
 
-  /// Normalize bold and italic formats
-  /// Handles Gemini's *text* format which should be **text** for bold
+  /// Normalize bold and italic formats without corrupting standard italics
   String _normalizeBoldItalic(String content) {
-    String result = content;
-
-    // Don't touch content that's already using ** for bold
-    if (result.contains('**')) {
-      return result;
-    }
-
-    // Convert single asterisk bold to double asterisk (Gemini style)
-    // Be careful not to convert list items
-    result = result.replaceAllMapped(
-      RegExp(r'(?<!\*)\*([^\*\n]+)\*(?!\*)', multiLine: true),
-      (match) {
-        final text = match.group(1) ?? '';
-        // Don't convert if it looks like a list item or already has emphasis
-        if (text.trim().isEmpty) return match.group(0)!;
-        return '**$text**';
-      },
-    );
-
-    return result;
+    return content;
   }
 
-  /// Normalize table formats
+  /// Normalize table formats (only insert a separator once after a table header row)
   String _normalizeTables(String content) {
-    // Fix tables without proper header separators
     final lines = content.split('\n');
     final result = <String>[];
+    bool insideTable = false;
+
+    bool isTableLine(String line) {
+      final trimmed = line.trim();
+      return trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 2;
+    }
+
+    bool isSeparatorLine(String line) {
+      final trimmed = line.trim();
+      return RegExp(r'^\|?[\s:\-|]+\|?$').hasMatch(trimmed) &&
+          trimmed.contains('-');
+    }
 
     for (int i = 0; i < lines.length; i++) {
       final line = lines[i];
       result.add(line);
 
-      // Check if this looks like a table header row
-      if (line.contains('|') && !line.contains('---')) {
-        // Check if next line exists and is not a separator
-        if (i + 1 < lines.length) {
-          final nextLine = lines[i + 1];
-          if (nextLine.contains('|') && !nextLine.contains('---')) {
-            // Count columns in header
-            final columns = '|'.allMatches(line).length - 1;
+      if (isTableLine(line) && !isSeparatorLine(line)) {
+        if (!insideTable) {
+          insideTable = true;
+          final hasNext = i + 1 < lines.length;
+          if (hasNext &&
+              isTableLine(lines[i + 1]) &&
+              !isSeparatorLine(lines[i + 1])) {
+            final columns = '|'.allMatches(line.trim()).length - 1;
             if (columns > 0) {
-              // Insert separator row
-              final separator = '|${List.filled(columns, ' --- ').join('|')}|';
-              result.add(separator);
+              result.add('|${List.filled(columns, ' --- ').join('|')}|');
             }
           }
         }
+      } else if (!isSeparatorLine(line)) {
+        insideTable = false;
       }
     }
 
@@ -133,22 +124,12 @@ class MarkdownNormalizer {
   String _normalizeLists(String content) {
     String result = content;
 
-    // Convert various bullet styles to standard -
+    // Convert various unicode bullet styles to standard Markdown -
     result = result.replaceAllMapped(
-      RegExp(r'^(\s*)[•●○◦▪▸►]\s+', multiLine: true),
+      RegExp(r'^(\s*)[•●○◦▪▸►]\s*', multiLine: true),
       (match) {
         final indent = match.group(1) ?? '';
         return '$indent- ';
-      },
-    );
-
-    // Ensure proper spacing after list markers
-    result = result.replaceAllMapped(
-      RegExp(r'^(\s*[-*+])(\S)', multiLine: true),
-      (match) {
-        final marker = match.group(1) ?? '-';
-        final text = match.group(2) ?? '';
-        return '$marker $text';
       },
     );
 

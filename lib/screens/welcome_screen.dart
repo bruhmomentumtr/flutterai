@@ -4,13 +4,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/settings_provider.dart';
+import '../services/openrouter_service.dart';
 import 'chat_screen.dart';
 import 'settings_screen.dart';
 import '../languages/languages.dart';
 import '../core/theme/app_spacing.dart';
+import '../core/animations/page_transitions.dart';
 
 class WelcomeScreen extends StatefulWidget {
-  const WelcomeScreen({Key? key}) : super(key: key);
+  const WelcomeScreen({super.key});
 
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
@@ -20,6 +22,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     with SingleTickerProviderStateMixin {
   final _apiKeyController = TextEditingController();
   bool _isObscureText = true;
+  bool _isSaving = false;
   String? _errorMessage;
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
@@ -30,13 +33,13 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     super.initState();
     _animationController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 800),
+      duration: const Duration(milliseconds: 750),
     );
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
     );
     _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, 0.3),
+      begin: const Offset(0, 0.18),
       end: Offset.zero,
     ).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeOutCubic),
@@ -54,22 +57,23 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final size = MediaQuery.of(context).size;
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
+        foregroundColor: Colors.white,
         elevation: 0,
         actions: [
           IconButton(
-            icon: const Icon(Icons.settings),
+            icon: const Icon(Icons.settings_outlined, color: Colors.white),
             tooltip: Languages.textSettings,
             onPressed: () {
               Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const SettingsScreen(),
-                ),
+                FadeSlideTransition(page: const SettingsScreen()),
               );
             },
           ),
@@ -84,12 +88,13 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             end: Alignment.bottomRight,
             colors: isDark
                 ? [
-                    theme.colorScheme.surface,
-                    theme.colorScheme.primary.withAlpha(77),
+                    const Color(0xFF0F172A),
+                    const Color(0xFF1E1B4B),
+                    scheme.primaryContainer.withValues(alpha: 0.7),
                   ]
                 : [
-                    theme.colorScheme.primary,
-                    theme.colorScheme.secondary,
+                    scheme.primary,
+                    scheme.tertiary,
                   ],
           ),
         ),
@@ -100,43 +105,49 @@ class _WelcomeScreenState extends State<WelcomeScreen>
               constraints: BoxConstraints(
                 minHeight: size.height -
                     MediaQuery.of(context).padding.top -
-                    MediaQuery.of(context).padding.bottom,
+                    MediaQuery.of(context).padding.bottom -
+                    kToolbarHeight,
               ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const SizedBox(height: AppSpacing.xxl),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const SizedBox(height: AppSpacing.lg),
 
-                  // Animated logo and title
-                  FadeTransition(
-                    opacity: _fadeAnimation,
-                    child: SlideTransition(
-                      position: _slideAnimation,
-                      child: _buildHeader(context, isDark),
-                    ),
+                      // Animated logo and title
+                      FadeTransition(
+                        opacity: _fadeAnimation,
+                        child: SlideTransition(
+                          position: _slideAnimation,
+                          child: _buildHeader(context),
+                        ),
+                      ),
+
+                      const SizedBox(height: AppSpacing.xl),
+
+                      // Glassmorphism card with API key input
+                      FadeTransition(
+                        opacity: _fadeAnimation,
+                        child: SlideTransition(
+                          position: _slideAnimation,
+                          child: _buildApiKeyCard(context, isDark),
+                        ),
+                      ),
+
+                      const SizedBox(height: AppSpacing.xl),
+
+                      // Features list
+                      FadeTransition(
+                        opacity: _fadeAnimation,
+                        child: _buildFeatures(),
+                      ),
+
+                      const SizedBox(height: AppSpacing.xl),
+                    ],
                   ),
-
-                  const SizedBox(height: AppSpacing.xxl),
-
-                  // Glassmorphism card with API key input
-                  FadeTransition(
-                    opacity: _fadeAnimation,
-                    child: SlideTransition(
-                      position: _slideAnimation,
-                      child: _buildApiKeyCard(context, isDark),
-                    ),
-                  ),
-
-                  const SizedBox(height: AppSpacing.xl),
-
-                  // Features list
-                  FadeTransition(
-                    opacity: _fadeAnimation,
-                    child: _buildFeatures(context),
-                  ),
-
-                  const SizedBox(height: AppSpacing.xxl),
-                ],
+                ),
               ),
             ),
           ),
@@ -145,45 +156,44 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     );
   }
 
-  Widget _buildHeader(BuildContext context, bool isDark) {
-    final theme = Theme.of(context);
+  Widget _buildHeader(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
-        // Animated logo with gradient
         Container(
-          width: 100,
-          height: 100,
+          width: 88,
+          height: 88,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: theme.colorScheme.primaryContainer,
+            color: Colors.white.withValues(alpha: 0.16),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.35),
+              width: 1.5,
+            ),
             boxShadow: [
               BoxShadow(
-                color: theme.colorScheme.primary.withAlpha(102),
-                blurRadius: 30,
-                spreadRadius: 5,
+                color: scheme.primary.withValues(alpha: 0.35),
+                blurRadius: 28,
+                spreadRadius: 4,
               ),
             ],
           ),
-          child: Icon(
-            Icons.auto_awesome,
-            size: 50,
-            color: theme.colorScheme.onPrimaryContainer,
+          child: const Icon(
+            Icons.auto_awesome_rounded,
+            size: 44,
+            color: Colors.white,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
-
-        // App title
+        const SizedBox(height: AppSpacing.md),
         Text(
-          'FlutterAI',
+          Languages.appTitleMain,
           style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w800,
                 color: Colors.white,
-                letterSpacing: -0.5,
+                letterSpacing: -0.6,
               ),
         ),
         const SizedBox(height: AppSpacing.xs),
-
-        // Subtitle
         Text(
           Languages.appSubtitle,
           style: Theme.of(context).textTheme.bodyLarge?.copyWith(
@@ -197,36 +207,38 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
   Widget _buildApiKeyCard(BuildContext context, bool isDark) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
-        color: isDark ? Colors.black.withAlpha(77) : Colors.white.withAlpha(51),
+        color: isDark
+            ? Colors.black.withValues(alpha: 0.32)
+            : Colors.white.withValues(alpha: 0.16),
         borderRadius: AppSpacing.borderRadiusXl,
         border: Border.all(
-          color:
-              isDark ? Colors.white.withAlpha(26) : Colors.white.withAlpha(77),
-          width: 1.5,
+          color: Colors.white.withValues(alpha: isDark ? 0.14 : 0.3),
+          width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withAlpha(26),
-            blurRadius: 20,
-            spreadRadius: 5,
+            color: Colors.black.withValues(alpha: 0.15),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Card title
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(AppSpacing.sm),
+                padding: const EdgeInsets.all(AppSpacing.xs),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  borderRadius: AppSpacing.borderRadiusMd,
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: AppSpacing.borderRadiusSm,
                 ),
                 child: const Icon(
                   Icons.key_rounded,
@@ -237,24 +249,23 @@ class _WelcomeScreenState extends State<WelcomeScreen>
               const SizedBox(width: AppSpacing.sm),
               Text(
                 Languages.labelApiKey,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
               ),
             ],
           ),
           const SizedBox(height: AppSpacing.md),
-
-          // API Key input field
           TextField(
             controller: _apiKeyController,
             style: const TextStyle(color: Colors.white),
+            cursorColor: Colors.white,
             decoration: InputDecoration(
               hintText: Languages.hintApiKey,
-              hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
+              hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.55)),
               filled: true,
-              fillColor: Colors.white.withValues(alpha: 0.1),
+              fillColor: Colors.white.withValues(alpha: 0.12),
               border: OutlineInputBorder(
                 borderRadius: AppSpacing.borderRadiusMd,
                 borderSide: BorderSide.none,
@@ -262,101 +273,100 @@ class _WelcomeScreenState extends State<WelcomeScreen>
               enabledBorder: OutlineInputBorder(
                 borderRadius: AppSpacing.borderRadiusMd,
                 borderSide:
-                    BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                    BorderSide(color: Colors.white.withValues(alpha: 0.25)),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: AppSpacing.borderRadiusMd,
-                borderSide: const BorderSide(color: Colors.white, width: 2),
+                borderSide: const BorderSide(color: Colors.white, width: 1.8),
               ),
               errorBorder: OutlineInputBorder(
                 borderRadius: AppSpacing.borderRadiusMd,
-                borderSide: BorderSide(color: theme.colorScheme.error),
+                borderSide: BorderSide(color: Colors.red.shade200),
+              ),
+              focusedErrorBorder: OutlineInputBorder(
+                borderRadius: AppSpacing.borderRadiusMd,
+                borderSide: BorderSide(color: Colors.red.shade200, width: 1.8),
               ),
               prefixIcon: Icon(
                 Icons.vpn_key_outlined,
-                color: Colors.white.withAlpha(178),
+                color: Colors.white.withValues(alpha: 0.75),
               ),
               suffixIcon: IconButton(
                 icon: Icon(
                   _isObscureText ? Icons.visibility_off : Icons.visibility,
-                  color: Colors.white.withAlpha(178),
+                  color: Colors.white.withValues(alpha: 0.75),
                 ),
                 onPressed: () {
-                  setState(() {
-                    _isObscureText = !_isObscureText;
-                  });
+                  setState(() => _isObscureText = !_isObscureText);
                 },
               ),
               errorText: _errorMessage,
-              errorStyle: TextStyle(color: theme.colorScheme.error),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md,
-                vertical: AppSpacing.md,
+              errorStyle: TextStyle(
+                color: Colors.amber.shade200,
+                fontWeight: FontWeight.w500,
               ),
             ),
             obscureText: _isObscureText,
+            onSubmitted: (_) => _saveApiKey(),
             onChanged: (_) {
               if (_errorMessage != null) {
-                setState(() {
-                  _errorMessage = null;
-                });
+                setState(() => _errorMessage = null);
               }
             },
           ),
           const SizedBox(height: AppSpacing.sm),
-
-          // Info text
           Text(
             Languages.apiKeyInfo,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Colors.white.withValues(alpha: 0.7),
-                ),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: Colors.white.withValues(alpha: 0.75),
+            ),
           ),
           const SizedBox(height: AppSpacing.lg),
-
-          // Continue button
           SizedBox(
             width: double.infinity,
             child: ElevatedButton(
-              onPressed: _saveApiKey,
+              onPressed: _isSaving ? null : _saveApiKey,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.white,
-                foregroundColor: theme.colorScheme.primary,
-                padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                foregroundColor: isDark ? const Color(0xFF1E1B4B) : scheme.primary,
+                padding: const EdgeInsets.symmetric(vertical: 15),
                 shape: RoundedRectangleBorder(
                   borderRadius: AppSpacing.borderRadiusMd,
                 ),
                 elevation: 0,
               ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    Languages.buttonContinue,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
+              child: _isSaving
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          Languages.buttonContinue,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        SizedBox(width: AppSpacing.xs),
+                        Icon(Icons.arrow_forward_rounded, size: 20),
+                      ],
                     ),
-                  ),
-                  SizedBox(width: AppSpacing.xs),
-                  Icon(Icons.arrow_forward_rounded, size: 20),
-                ],
-              ),
             ),
           ),
-
-          const SizedBox(height: AppSpacing.sm),
-
-          // Skip button
+          const SizedBox(height: AppSpacing.xs),
           Center(
             child: TextButton(
               onPressed: () {
                 Navigator.of(context).pushReplacement(
-                  MaterialPageRoute(builder: (_) => const ChatScreen()),
+                  FadeSlideTransition(page: const ChatScreen()),
                 );
               },
               style: TextButton.styleFrom(
-                foregroundColor: Colors.white.withValues(alpha: 0.7),
+                foregroundColor: Colors.white.withValues(alpha: 0.8),
               ),
               child: const Text(Languages.buttonSkip),
             ),
@@ -366,40 +376,44 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     );
   }
 
-  Widget _buildFeatures(BuildContext context) {
-    final features = [
-      {'icon': Icons.psychology_outlined, 'text': 'Multiple AI Models'},
-      {'icon': Icons.lock_outline, 'text': 'Privacy First'},
-      {'icon': Icons.bolt_outlined, 'text': 'Fast & Reliable'},
+  Widget _buildFeatures() {
+    const features = [
+      (icon: Icons.psychology_outlined, text: Languages.featureMultiModels),
+      (icon: Icons.lock_outline_rounded, text: Languages.featurePrivacy),
+      (icon: Icons.bolt_rounded, text: Languages.featureFast),
     ];
 
     return Wrap(
       alignment: WrapAlignment.center,
-      spacing: AppSpacing.lg,
-      runSpacing: AppSpacing.md,
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.sm,
       children: features.map((feature) {
         return Container(
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
+            vertical: AppSpacing.xs,
           ),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.15),
-            borderRadius: AppSpacing.borderRadiusMd,
+            color: Colors.white.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.18),
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                feature['icon'] as IconData,
+                feature.icon,
                 color: Colors.white,
-                size: 18,
+                size: 16,
               ),
-              const SizedBox(width: AppSpacing.xs),
+              const SizedBox(width: 6),
               Text(
-                feature['text'] as String,
+                feature.text,
                 style: const TextStyle(
                   color: Colors.white,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -410,43 +424,41 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     );
   }
 
-  void _saveApiKey() {
+  Future<void> _saveApiKey() async {
     final apiKey = _apiKeyController.text.trim();
 
     if (apiKey.isEmpty) {
-      setState(() {
-        _errorMessage = Languages.errorEnterApiKey;
-      });
+      setState(() => _errorMessage = Languages.errorEnterApiKey);
       return;
     }
 
-    // API anahtarı format kontrolü
     if (!apiKey.startsWith('sk-')) {
-      setState(() {
-        _errorMessage = Languages.errorInvalidApiKey;
-      });
+      setState(() => _errorMessage = Languages.errorInvalidApiKey);
       return;
     }
+
+    setState(() => _isSaving = true);
 
     final settingsProvider =
         Provider.of<SettingsProvider>(context, listen: false);
+    final openRouterService =
+        Provider.of<OpenRouterService>(context, listen: false);
 
-    // API anahtarını kaydet
-    settingsProvider.setApiKey(apiKey);
+    // Persist key and immediately initialize OpenRouterService
+    await settingsProvider.setApiKey(apiKey);
+    openRouterService.initialize(apiKey);
 
-    // Başarı mesajı göster
+    if (!mounted) return;
+
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text(Languages.successApiKeySaved),
-        backgroundColor: Theme.of(context).colorScheme.primary,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
+      const SnackBar(
+        content: Text(Languages.successApiKeySaved),
+        duration: Duration(seconds: 2),
       ),
     );
 
-    // Chat ekranına yönlendir
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (context) => const ChatScreen()),
+      FadeSlideTransition(page: const ChatScreen()),
     );
   }
 }

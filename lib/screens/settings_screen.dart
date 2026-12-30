@@ -4,12 +4,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/settings_provider.dart';
+import '../services/openrouter_service.dart';
 import '../languages/languages.dart';
 import '../settingsvariables/default_settings_variables.dart';
 import '../core/theme/app_spacing.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({Key? key}) : super(key: key);
+  const SettingsScreen({super.key});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -18,7 +19,6 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _apiKeyController;
-  late TextEditingController _temperatureController;
   late TextEditingController _maxTokensController;
   late TextEditingController _systemPromptController;
   bool _showRawFormat = false;
@@ -54,47 +54,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     final settings = context.read<SettingsProvider>();
     _apiKeyController = TextEditingController(text: settings.apiKey);
-    _temperatureController =
-        TextEditingController(text: settings.temperature.toString());
     _maxTokensController =
         TextEditingController(text: settings.maxTokens.toString());
     _systemPromptController =
         TextEditingController(text: settings.systemPrompt);
     _showRawFormat = settings.showRawFormat;
-    _temperatureValue = settings.temperature;
+    _temperatureValue = settings.temperature.clamp(0.0, 2.0);
     _reasoningEffort = settings.rawReasoningEffort;
     _reasoningEffortIndex = _reasoningLevels.indexOf(_reasoningEffort);
-    if (_reasoningEffortIndex < 0) _reasoningEffortIndex = 0;
+    if (_reasoningEffortIndex < 0) {
+      _reasoningEffortIndex = 0;
+      _reasoningEffort = 'none';
+    }
   }
 
   @override
   void dispose() {
     _apiKeyController.dispose();
-    _temperatureController.dispose();
     _maxTokensController.dispose();
     _systemPromptController.dispose();
     super.dispose();
   }
 
-  void _saveSettings() {
-    if (_formKey.currentState!.validate()) {
-      final settings = context.read<SettingsProvider>();
-      settings.setApiKey(_apiKeyController.text);
-      settings.setShowRawFormat(_showRawFormat);
-      settings.setTemperature(_temperatureValue);
-      settings.setMaxTokens(int.parse(_maxTokensController.text));
-      settings.setSystemPrompt(_systemPromptController.text);
-      settings.setReasoningEffort(_reasoningEffort);
+  Future<void> _saveSettings() async {
+    if (_formKey.currentState?.validate() != true) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Settings saved'),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: Theme.of(context).colorScheme.primary,
-        ),
-      );
-      Navigator.pop(context);
-    }
+    final settings = context.read<SettingsProvider>();
+    final openRouter = context.read<OpenRouterService>();
+    final trimmedKey = _apiKeyController.text.trim();
+    final parsedMaxTokens =
+        int.tryParse(_maxTokensController.text.trim()) ?? defaultMaxTokens;
+
+    await settings.updateSettings(
+      apiKey: trimmedKey,
+      showRawFormat: _showRawFormat,
+      temperature: _temperatureValue,
+      maxTokens: parsedMaxTokens,
+      systemPrompt: _systemPromptController.text,
+      reasoningEffort: _reasoningEffort,
+    );
+    openRouter.initialize(trimmedKey);
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(Languages.msgSettingsSaved),
+        duration: Duration(seconds: 2),
+      ),
+    );
+    Navigator.pop(context);
   }
 
   Future<void> _resetSettings() async {
@@ -112,6 +120,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onPressed: () => Navigator.pop(context, true),
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
             ),
             child: const Text(Languages.textYes),
           ),
@@ -121,15 +130,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     if (confirmed == true && mounted) {
       final settings = context.read<SettingsProvider>();
-      settings.setApiKey('');
-      settings.setShowRawFormat(false);
-      settings.setTemperature(defaultTemperature);
-      settings.setMaxTokens(defaultMaxTokens);
-      settings.setSystemPrompt(defaultSystemPrompt);
-      settings.setReasoningEffort('none');
+      final openRouter = context.read<OpenRouterService>();
+      await settings.resetToDefaults();
+      openRouter.initialize('');
+      if (!mounted) return;
       setState(() {
         _apiKeyController.text = '';
-        _temperatureController.text = defaultTemperature.toString();
         _temperatureValue = defaultTemperature;
         _maxTokensController.text = defaultMaxTokens.toString();
         _systemPromptController.text = defaultSystemPrompt;
@@ -143,343 +149,372 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final hasKey = _apiKeyController.text.trim().isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text(Languages.textSettings),
         centerTitle: true,
         actions: [
-          TextButton.icon(
-            onPressed: _saveSettings,
-            icon: const Icon(Icons.check),
-            label: const Text(Languages.textSave),
+          Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.xs),
+            child: FilledButton.tonalIcon(
+              onPressed: _saveSettings,
+              icon: const Icon(Icons.check_rounded, size: 18),
+              label: const Text(Languages.textSave),
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+              ),
+            ),
           ),
         ],
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
-          ),
-          children: [
-            // API Section
-            _buildSectionHeader(
-              context,
-              icon: Icons.key_rounded,
-              title: 'API Configuration',
+      body: SafeArea(
+        top: false,
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
             ),
-            _buildCard(
-              child: Column(
-                children: [
-                  TextFormField(
+            children: [
+              // API Section
+              _buildSectionHeader(
+                context,
+                icon: Icons.key_rounded,
+                title: Languages.labelApiConfig,
+                trailing: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: hasKey
+                        ? scheme.secondaryContainer
+                        : scheme.errorContainer.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+                  ),
+                  child: Text(
+                    hasKey
+                        ? Languages.labelApiConnected
+                        : Languages.labelApiNotConfigured,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: hasKey
+                          ? scheme.onSecondaryContainer
+                          : scheme.onErrorContainer,
+                    ),
+                  ),
+                ),
+              ),
+              _buildCard(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: TextFormField(
                     controller: _apiKeyController,
                     obscureText: !_isApiKeyVisible,
+                    onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       labelText: Languages.textApiKey,
                       hintText: Languages.textApiKeyHint,
+                      helperText: Languages.apiKeyInfo,
                       prefixIcon: const Icon(Icons.vpn_key_outlined),
                       suffixIcon: IconButton(
                         icon: Icon(
                           _isApiKeyVisible
-                              ? Icons.visibility_off
-                              : Icons.visibility,
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
                         ),
                         onPressed: () {
-                          setState(() {
-                            _isApiKeyVisible = !_isApiKeyVisible;
-                          });
+                          setState(() => _isApiKeyVisible = !_isApiKeyVisible);
                         },
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: AppSpacing.borderRadiusMd,
                       ),
                     ),
                     validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return Languages.textApiKeyError;
+                      final trimmed = value?.trim() ?? '';
+                      if (trimmed.isNotEmpty && !trimmed.startsWith('sk-')) {
+                        return Languages.errorInvalidApiKey;
                       }
                       return null;
                     },
                   ),
-                ],
+                ),
               ),
-            ),
 
-            const SizedBox(height: AppSpacing.lg),
+              const SizedBox(height: AppSpacing.lg),
 
-            // Display Section
-            _buildSectionHeader(
-              context,
-              icon: Icons.palette_outlined,
-              title: 'Display',
-            ),
-            _buildCard(
-              child: Column(
-                children: [
-                  Consumer<SettingsProvider>(
-                    builder: (context, settings, _) {
-                      return _buildSettingsTile(
-                        title: 'Material You',
-                        subtitle: 'Use system dynamic colors',
-                        trailing: Switch.adaptive(
-                          value: settings.useDynamicColors,
-                          onChanged: (value) {
-                            settings.setUseDynamicColors(value);
-                          },
-                        ),
-                      );
-                    },
-                  ),
-                  const Divider(height: 1),
-                  _buildSettingsTile(
-                    title: Languages.textShowRawFormat,
-                    subtitle: Languages.textShowRawFormatDesc,
-                    trailing: Switch.adaptive(
-                      value: _showRawFormat,
-                      onChanged: (value) {
-                        setState(() {
-                          _showRawFormat = value;
-                        });
+              // Display Section
+              _buildSectionHeader(
+                context,
+                icon: Icons.palette_outlined,
+                title: Languages.labelDisplay,
+              ),
+              _buildCard(
+                child: Column(
+                  children: [
+                    Consumer<SettingsProvider>(
+                      builder: (context, settings, _) {
+                        return _buildSettingsTile(
+                          title: Languages.labelMaterialYou,
+                          subtitle: Languages.labelMaterialYouDesc,
+                          trailing: Switch.adaptive(
+                            value: settings.useDynamicColors,
+                            onChanged: (value) {
+                              settings.setUseDynamicColors(value);
+                            },
+                          ),
+                        );
                       },
                     ),
-                  ),
-                  const Divider(height: 1),
-                  Consumer<SettingsProvider>(
-                    builder: (context, settings, _) {
-                      return _buildSettingsTile(
-                        title: 'Theme Mode',
-                        subtitle: 'Choose your preferred theme',
-                        trailing: SegmentedButton<ThemeMode>(
-                          segments: const [
-                            ButtonSegment(
-                              value: ThemeMode.system,
-                              icon: Icon(Icons.brightness_auto, size: 16),
-                            ),
-                            ButtonSegment(
-                              value: ThemeMode.light,
-                              icon: Icon(Icons.light_mode, size: 16),
-                            ),
-                            ButtonSegment(
-                              value: ThemeMode.dark,
-                              icon: Icon(Icons.dark_mode, size: 16),
-                            ),
-                          ],
-                          selected: {settings.themeMode},
-                          onSelectionChanged: (Set<ThemeMode> modes) {
-                            settings.setThemeMode(modes.first);
-                          },
-                          showSelectedIcon: false,
-                          style: const ButtonStyle(
-                            visualDensity: VisualDensity.compact,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: AppSpacing.lg),
-
-            // Model Settings Section
-            _buildSectionHeader(
-              context,
-              icon: Icons.tune_rounded,
-              title: 'Model Settings',
-            ),
-            _buildCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.sm,
+                    const Divider(height: 1),
+                    _buildSettingsTile(
+                      title: Languages.textShowRawFormat,
+                      subtitle: Languages.textShowRawFormatDesc,
+                      trailing: Switch.adaptive(
+                        value: _showRawFormat,
+                        onChanged: (value) {
+                          setState(() => _showRawFormat = value);
+                        },
+                      ),
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          Languages.textTemperature,
-                          style: theme.textTheme.titleSmall,
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.sm,
-                            vertical: AppSpacing.xxs,
+                    const Divider(height: 1),
+                    Consumer<SettingsProvider>(
+                      builder: (context, settings, _) {
+                        return _buildSettingsTile(
+                          title: Languages.labelThemeMode,
+                          subtitle: Languages.labelThemeModeDesc,
+                          trailing: SegmentedButton<ThemeMode>(
+                            segments: const [
+                              ButtonSegment(
+                                value: ThemeMode.system,
+                                icon: Icon(Icons.brightness_auto, size: 16),
+                              ),
+                              ButtonSegment(
+                                value: ThemeMode.light,
+                                icon: Icon(Icons.light_mode, size: 16),
+                              ),
+                              ButtonSegment(
+                                value: ThemeMode.dark,
+                                icon: Icon(Icons.dark_mode, size: 16),
+                              ),
+                            ],
+                            selected: {settings.themeMode},
+                            onSelectionChanged: (Set<ThemeMode> modes) {
+                              settings.setThemeMode(modes.first);
+                            },
+                            showSelectedIcon: false,
+                            style: const ButtonStyle(
+                              visualDensity: VisualDensity.compact,
+                            ),
                           ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primaryContainer,
-                            borderRadius: AppSpacing.borderRadiusSm,
-                          ),
-                          child: Text(
-                            _temperatureValue.toStringAsFixed(1),
-                            style: TextStyle(
-                              color: theme.colorScheme.onPrimaryContainer,
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: AppSpacing.lg),
+
+              // Model Settings Section
+              _buildSectionHeader(
+                context,
+                icon: Icons.tune_rounded,
+                title: Languages.labelModelSettings,
+              ),
+              _buildCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.md,
+                        AppSpacing.md,
+                        AppSpacing.md,
+                        0,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            Languages.textTemperature,
+                            style: theme.textTheme.titleSmall?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Slider(
-                    value: _temperatureValue,
-                    min: 0,
-                    max: 2,
-                    divisions: 20,
-                    label: _temperatureValue.toStringAsFixed(1),
-                    onChanged: (value) {
-                      setState(() {
-                        _temperatureValue = value;
-                        _temperatureController.text = value.toString();
-                      });
-                    },
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                    ),
-                    child: Text(
-                      Languages.textTemperatureDesc,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                          _buildValueBadge(
+                              context, _temperatureValue.toStringAsFixed(1)),
+                        ],
                       ),
                     ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    child: TextFormField(
-                      controller: _maxTokensController,
-                      decoration: InputDecoration(
-                        labelText: Languages.textMaxTokens,
-                        helperText: Languages.textMaxTokensDesc,
-                        prefixIcon: const Icon(Icons.format_list_numbered),
-                        border: OutlineInputBorder(
-                          borderRadius: AppSpacing.borderRadiusMd,
-                        ),
-                      ),
-                      keyboardType: TextInputType.number,
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return Languages.errorMaxTokensEmpty;
-                        }
-                        final maxTokens = int.tryParse(value);
-                        if (maxTokens == null || maxTokens <= 0) {
-                          return Languages.errorMaxTokensPositive;
-                        }
-                        return null;
+                    Slider(
+                      value: _temperatureValue,
+                      min: 0,
+                      max: 2,
+                      divisions: 20,
+                      label: _temperatureValue.toStringAsFixed(1),
+                      onChanged: (value) {
+                        setState(() => _temperatureValue = value);
                       },
                     ),
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.sm,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                      ),
+                      child: Text(
+                        Languages.textTemperatureDesc,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                Languages.textReasoningEffort,
-                                style: theme.textTheme.titleSmall,
-                              ),
-                            ),
-                            Text(
-                              _reasoningLabel(_reasoningEffort),
-                              style: TextStyle(
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
+                    const SizedBox(height: AppSpacing.md),
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      child: TextFormField(
+                        controller: _maxTokensController,
+                        decoration: const InputDecoration(
+                          labelText: Languages.textMaxTokens,
+                          helperText: Languages.textMaxTokensDesc,
+                          prefixIcon: Icon(Icons.format_list_numbered_rounded),
                         ),
-                        const SizedBox(height: AppSpacing.xs),
-                        Slider(
-                          value: _reasoningEffortIndex.toDouble(),
-                          min: 0,
-                          max: 3,
-                          divisions: 3,
-                          label: _reasoningLabel(_reasoningEffort),
-                          onChanged: (value) {
-                            setState(() {
-                              _reasoningEffortIndex = value.round();
-                              _reasoningEffort =
-                                  _reasoningLevels[_reasoningEffortIndex];
-                            });
-                          },
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.xs),
-                          child: Text(
+                        keyboardType: TextInputType.number,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return Languages.errorMaxTokensEmpty;
+                          }
+                          final maxTokens = int.tryParse(value.trim());
+                          if (maxTokens == null || maxTokens <= 0) {
+                            return Languages.errorMaxTokensPositive;
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  Languages.textReasoningEffort,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              _buildValueBadge(
+                                  context, _reasoningLabel(_reasoningEffort)),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpacing.xs),
+                          Slider(
+                            value: _reasoningEffortIndex.toDouble(),
+                            min: 0,
+                            max: 3,
+                            divisions: 3,
+                            label: _reasoningLabel(_reasoningEffort),
+                            onChanged: (value) {
+                              setState(() {
+                                _reasoningEffortIndex = value.round();
+                                _reasoningEffort =
+                                    _reasoningLevels[_reasoningEffortIndex];
+                              });
+                            },
+                          ),
+                          Text(
                             Languages.textReasoningEffortDesc,
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
+                              color: scheme.onSurfaceVariant,
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
 
-            const SizedBox(height: AppSpacing.lg),
+              const SizedBox(height: AppSpacing.lg),
 
-            // System Prompt Section
-            _buildSectionHeader(
-              context,
-              icon: Icons.psychology_outlined,
-              title: 'System Prompt',
-            ),
-            _buildCard(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.md),
-                child: TextFormField(
-                  controller: _systemPromptController,
-                  decoration: InputDecoration(
-                    labelText: Languages.textSystemPrompt,
-                    helperText: Languages.textSystemPromptDesc,
-                    alignLabelWithHint: true,
-                    border: OutlineInputBorder(
+              // System Prompt Section
+              _buildSectionHeader(
+                context,
+                icon: Icons.psychology_outlined,
+                title: Languages.textSystemPrompt,
+              ),
+              _buildCard(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: TextFormField(
+                    controller: _systemPromptController,
+                    decoration: const InputDecoration(
+                      labelText: Languages.textSystemPrompt,
+                      helperText: Languages.textSystemPromptDesc,
+                      alignLabelWithHint: true,
+                    ),
+                    maxLines: 4,
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: AppSpacing.xl),
+
+              // Reset Button
+              Center(
+                child: OutlinedButton.icon(
+                  onPressed: _resetSettings,
+                  icon: Icon(Icons.restore_rounded, color: scheme.error),
+                  label: Text(
+                    Languages.textReset,
+                    style: TextStyle(color: scheme.error),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(
+                      color: scheme.error.withValues(alpha: 0.5),
+                    ),
+                    shape: RoundedRectangleBorder(
                       borderRadius: AppSpacing.borderRadiusMd,
                     ),
                   ),
-                  maxLines: 4,
                 ),
               ),
-            ),
 
-            const SizedBox(height: AppSpacing.xl),
+              const SizedBox(height: AppSpacing.xxl),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-            // Reset Button
-            Center(
-              child: TextButton.icon(
-                onPressed: _resetSettings,
-                icon: Icon(Icons.restore,
-                    color: Theme.of(context).colorScheme.error),
-                label: Text(
-                  Languages.textReset,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            ),
-
-            const SizedBox(height: AppSpacing.xxl),
-          ],
+  Widget _buildValueBadge(BuildContext context, String value) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 10,
+        vertical: 3,
+      ),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+      ),
+      child: Text(
+        value,
+        style: TextStyle(
+          color: scheme.onPrimaryContainer,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
@@ -489,32 +524,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
     BuildContext context, {
     required IconData icon,
     required String title,
+    Widget? trailing,
   }) {
-    final color = Theme.of(context).colorScheme.primary;
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(
         left: AppSpacing.xs,
+        right: AppSpacing.xs,
         bottom: AppSpacing.sm,
       ),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(AppSpacing.xs),
+            padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
-              color: color.withAlpha(26),
+              color: scheme.primaryContainer.withValues(alpha: 0.7),
               borderRadius: AppSpacing.borderRadiusSm,
             ),
-            child: Icon(icon, size: 18, color: color),
+            child: Icon(icon, size: 16, color: scheme.onPrimaryContainer),
           ),
           const SizedBox(width: AppSpacing.sm),
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: color,
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: scheme.primary,
+              ),
             ),
           ),
+          if (trailing != null) trailing,
         ],
       ),
     );
@@ -522,20 +562,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildCard({required Widget child}) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+
     return Container(
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
+        color: isDark ? scheme.surfaceContainer : scheme.surface,
         borderRadius: AppSpacing.borderRadiusLg,
         border: Border.all(
-          color: theme.colorScheme.outline.withValues(alpha: 0.1),
+          color: scheme.outlineVariant.withValues(alpha: isDark ? 0.5 : 0.7),
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
       ),
       child: child,
     );
@@ -547,6 +583,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required Widget trailing,
   }) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.md,
@@ -560,18 +597,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 Text(
                   title,
-                  style: theme.textTheme.titleSmall,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ],
             ),
           ),
+          const SizedBox(width: AppSpacing.sm),
           trailing,
         ],
       ),

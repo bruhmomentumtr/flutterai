@@ -20,12 +20,17 @@ class BotProvider extends ChangeNotifier {
 
   static const String _botsKey = 'saved_bots';
 
-  BotProvider() {
-    _loadBots();
+  Future<void>? _loadFuture;
+
+  BotProvider({bool autoLoad = true}) {
+    if (autoLoad) {
+      _loadFuture = _loadBots();
+    }
   }
 
   Future<void> initializeBots() async {
-    await _loadBots();
+    _loadFuture ??= _loadBots();
+    await _loadFuture;
   }
 
   // Load saved bots from SharedPreferences or use default bots
@@ -122,9 +127,10 @@ class BotProvider extends ChangeNotifier {
     }).toList();
 
     // 2) Add new models returned by the API (without touching user's
-    //    customized entries above).
+    //    customized entries above or inserting duplicates).
     for (final apiBot in apiBots) {
       if (existingModels.contains(apiBot.model)) continue;
+      existingModels.add(apiBot.model);
 
       _bots.add(Bot(
         id: apiBot.id.isNotEmpty ? apiBot.id : const Uuid().v4(),

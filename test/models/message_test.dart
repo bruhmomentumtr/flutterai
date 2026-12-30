@@ -3,7 +3,8 @@ import 'package:openrouterapp/models/message.dart';
 
 void main() {
   group('Message', () {
-    test('fromJson parses token and cost fields', () {
+    test('fromJson parses ISO and epoch timestamps plus token and cost fields',
+        () {
       final message = Message.fromJson({
         'id': '1',
         'role': 'assistant',
@@ -13,11 +14,14 @@ void main() {
         'prompt_tokens': 12,
         'completionTokens': 34,
         'cost': 0.0015,
+        'thinkingContent': 'Step 1',
       });
 
       expect(message.promptTokens, 12);
       expect(message.completionTokens, 34);
       expect(message.cost, 0.0015);
+      expect(message.thinkingContent, 'Step 1');
+      expect(message.timestamp, DateTime.fromMillisecondsSinceEpoch(1234567890));
     });
 
     test('toJson serializes token and cost fields', () {
@@ -32,9 +36,11 @@ void main() {
         cost: 0.0015,
       );
 
-      expect(message.toJson()['promptTokens'], 12);
-      expect(message.toJson()['completionTokens'], 34);
-      expect(message.toJson()['cost'], 0.0015);
+      final json = message.toJson();
+      expect(json['promptTokens'], 12);
+      expect(json['completionTokens'], 34);
+      expect(json['cost'], 0.0015);
+      expect(json['role'], 'assistant');
     });
 
     test('copyWith updates and clears nullable token and cost fields', () {
@@ -72,10 +78,12 @@ void main() {
       );
 
       expect(message.totalTokens, 46);
-      expect(message.formattedCost, '\$0.001500');
+      expect(message.formattedCost, '\$0.0015');
+      expect(message.hasTokenUsage, isTrue);
     });
 
-    test('totalTokens and formattedCost are null when no data is present', () {
+    test('totalTokens is 0 and formattedCost is empty when no data is present',
+        () {
       final message = Message(
         id: '1',
         role: MessageRole.assistant,
@@ -84,8 +92,9 @@ void main() {
         sessionId: 'session-1',
       );
 
-      expect(message.totalTokens, isNull);
-      expect(message.formattedCost, isNull);
+      expect(message.totalTokens, 0);
+      expect(message.hasTokenUsage, isFalse);
+      expect(message.formattedCost, isEmpty);
     });
   });
 }

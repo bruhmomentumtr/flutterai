@@ -26,13 +26,14 @@ void main() async {
   final settingsProvider = SettingsProvider();
   await settingsProvider.loadSettings();
 
-  // Initialize OpenRouter service with API key from settings
-  if (settingsProvider.hasApiKey) {
+  // Initialize OpenRouter service with API key from settings and keep it in sync
+  openRouterService.initialize(settingsProvider.apiKey);
+  settingsProvider.addListener(() {
     openRouterService.initialize(settingsProvider.apiKey);
-  }
+  });
 
-  // Create and initialize bot provider
-  final botProvider = BotProvider();
+  // Create and initialize bot provider (single load)
+  final botProvider = BotProvider(autoLoad: false);
   await botProvider.initializeBots();
 
   runApp(
@@ -60,19 +61,14 @@ class MyApp extends StatelessWidget {
       builder: (context, settings, _) {
         return DynamicColorBuilder(
           builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
-            // Check if dynamic colors should be used
-            final useDynamic =
-                settings.useDynamicColors && lightDynamic != null;
+            final useDynamic = settings.useDynamicColors;
 
             return MaterialApp(
               title: Languages.appTitleMain,
               debugShowCheckedModeBanner: false,
-              theme: useDynamic
-                  ? AppTheme.lightTheme.copyWith(colorScheme: lightDynamic)
-                  : AppTheme.lightTheme,
-              darkTheme: useDynamic && darkDynamic != null
-                  ? AppTheme.darkTheme.copyWith(colorScheme: darkDynamic)
-                  : AppTheme.darkTheme,
+              theme: AppTheme.buildLightTheme(useDynamic ? lightDynamic : null),
+              darkTheme:
+                  AppTheme.buildDarkTheme(useDynamic ? darkDynamic : null),
               themeMode: settings.themeMode,
               home: settings.hasApiKey
                   ? const ChatScreen()

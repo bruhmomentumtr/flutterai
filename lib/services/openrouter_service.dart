@@ -25,20 +25,23 @@ class OpenRouterService {
           'HTTP-Referer': 'https://github.com/bruhmomentumtr/flutterai',
           'X-Title': 'FlutterAI',
         },
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 60),
+        connectTimeout: const Duration(seconds: 20),
+        receiveTimeout: const Duration(seconds: 120),
       ),
     );
   }
 
-  // Initialize service with API key
+  // Initialize or clear service with API key
   void init(String apiKey) {
-    if (apiKey.isEmpty) {
+    final trimmed = apiKey.trim();
+    if (trimmed.isEmpty) {
+      _apiKey = null;
+      _dio.options.headers.remove('Authorization');
       _isInitialized = false;
       return;
     }
-    _apiKey = apiKey;
-    _dio.options.headers['Authorization'] = 'Bearer $apiKey';
+    _apiKey = trimmed;
+    _dio.options.headers['Authorization'] = 'Bearer $trimmed';
     _isInitialized = true;
   }
 
@@ -60,9 +63,11 @@ class OpenRouterService {
       final response = await _dio.get('/models');
       if (response.statusCode == 200 && response.data != null) {
         final List<dynamic> data = response.data['data'] ?? [];
-        return data.map((item) {
-          final id = item['id'] as String;
-          final name = item['name'] as String? ?? id;
+        return data.whereType<Map<String, dynamic>>().map((item) {
+          final id = (item['id'] ?? '').toString();
+          final name = (item['name'] as String?)?.trim().isNotEmpty == true
+              ? item['name'] as String
+              : id;
           final description = item['description'] as String?;
           final pricing = item['pricing'] as Map<String, dynamic>?;
 
@@ -79,7 +84,7 @@ class OpenRouterService {
             promptPrice: promptPrice,
             completionPrice: completionPrice,
           );
-        }).toList();
+        }).where((b) => b.id.isNotEmpty).toList();
       }
     } catch (e) {
       debugPrint('Error fetching models with pricing: $e');
@@ -100,12 +105,87 @@ class OpenRouterService {
     ];
   }
 
+  /// Build the content payload for a user message (text, image, or both).
+  dynamic _buildMessageContent(String text, {String? imageDataUri}) {
+    if (imageDataUri != null && imageDataUri.isNotEmpty) {
+      final parts = <Map<String, dynamic>>[];
+      if (text.trim().isNotEmpty) {
+        parts.add({'type': 'text', 'text': text});
+      }
+      parts.add({
+        'type': 'image_url',
+        'image_url': {'url': imageDataUri},
+      });
+      return parts;
+    }
+    return text;
+  }
+
+  /// Extract reasoning/thinking content either from OpenRouter's `reasoning`
+  /// field or from inline `<think>...</think>` / `<thinking>...</thinking>` tags.
+  ({String content, String? thinking}) _extractThinking(
+      String rawContent, dynamic rawReasoning) {
+    String? thinking;
+    if (rawReasoning is String && rawReasoning.trim().isNotEmpty) {
+      thinking = rawReasoning.trim();
+    }
+
+    var content = rawContent;
+    final tagPattern = RegExp(
+      r'<(?:think|thinking|antThinking)>([\s\S]*?)</(?:think|thinking|antThinking)>',
+      caseSensitive: false,
+    );
+    final matches = tagPattern.allMatches(content).toList();
+    if (matches.isNotEmpty) {
+      final extracted = matches
+          .map((m) => (m.group(1) ?? '').trim())
+          .where((s) => s.isNotEmpty)
+          .join('\n\n');
+      if (extracted.isNotEmpty) {
+        thinking = thinking == null ? extracted : '$thinking\n\n$extracted';
+      }
+      content = content.replaceAll(tagPattern, '').trim();
+    }
+
+    return (content: content, thinking: thinking);
+  }
+
+  String _extractDioErrorMessage(DioException e) {
+    final statusCode = e.response?.statusCode;
+    if (statusCode == 401) {
+      return Languages.errorApiKeyNotInitialized;
+    }
+
+    final data = e.response?.data;
+    if (data is Map<String, dynamic>) {
+      final err = data['error'];
+      if (err is Map<String, dynamic>) {
+        final msg = err['message']?.toString();
+        if (msg != null && msg.isNotEmpty) {
+          return statusCode != null ? 'HTTP $statusCode: $msg' : msg;
+        }
+      } else if (err is String && err.isNotEmpty) {
+        return statusCode != null ? 'HTTP $statusCode: $err' : err;
+      }
+    }
+
+    if (e.type == DioExceptionType.connectionTimeout ||
+        e.type == DioExceptionType.receiveTimeout ||
+        e.type == DioExceptionType.sendTimeout) {
+      return '${Languages.errorNetworkConnection} (Timeout)';
+    }
+
+    return '${Languages.errorNetworkConnection}: ${e.message ?? statusCode ?? 'Unknown error'}';
+  }
+
   // Send message to OpenRouter API and return response Message
   Future<Message> sendMessage({
     required String prompt,
     required Bot bot,
     List<Message> history = const [],
     String? imageUrl,
+    String? systemPrompt,
+    String? sessionId,
     double? temperature,
     int? maxTokens,
     String? reasoningEffort,
@@ -121,45 +201,47 @@ class OpenRouterService {
 
     final messages = <Map<String, dynamic>>[];
 
-    if (bot.systemPrompt != null && bot.systemPrompt!.isNotEmpty) {
+    // Bot-specific system prompt overrides the global default system prompt
+    final effectiveSystemPrompt =
+        (bot.systemPrompt != null && bot.systemPrompt!.trim().isNotEmpty)
+            ? bot.systemPrompt!.trim()
+            : (systemPrompt != null && systemPrompt.trim().isNotEmpty
+                ? systemPrompt.trim()
+                : null);
+
+    if (effectiveSystemPrompt != null) {
       messages.add({
         'role': 'system',
-        'content': bot.systemPrompt,
+        'content': effectiveSystemPrompt,
       });
     }
 
     for (final msg in history) {
+      // Skip system messages already injected above
+      if (msg.role == MessageRole.system) continue;
+      final contentPayload = msg.role == MessageRole.user
+          ? _buildMessageContent(msg.content, imageDataUri: msg.imageBase64)
+          : msg.content;
       messages.add({
-        'role': msg.role.toString().split('.').last,
-        'content': msg.content,
+        'role': msg.role.name,
+        'content': contentPayload,
       });
     }
 
-    if (imageUrl != null && imageUrl.isNotEmpty) {
-      messages.add({
-        'role': 'user',
-        'content': [
-          {'type': 'text', 'text': prompt},
-          {
-            'type': 'image_url',
-            'image_url': {'url': imageUrl}
-          }
-        ]
-      });
-    } else {
-      messages.add({
-        'role': 'user',
-        'content': prompt,
-      });
-    }
+    messages.add({
+      'role': 'user',
+      'content': _buildMessageContent(prompt, imageDataUri: imageUrl),
+    });
+
+    // Bot-specific temperature and maxTokens take precedence over global defaults
+    final effectiveTemperature = bot.temperature ?? temperature;
+    final effectiveMaxTokens = bot.maxTokens ?? maxTokens;
 
     final requestBody = <String, dynamic>{
       'model': bot.model,
       'messages': messages,
-      if (temperature != null || bot.temperature != null)
-        'temperature': temperature ?? bot.temperature,
-      if (maxTokens != null || bot.maxTokens != null)
-        'max_tokens': maxTokens ?? bot.maxTokens,
+      if (effectiveTemperature != null) 'temperature': effectiveTemperature,
+      if (effectiveMaxTokens != null) 'max_tokens': effectiveMaxTokens,
       if (reasoningEffort != null && reasoningEffort.isNotEmpty)
         'reasoning': {'effort': reasoningEffort},
     };
@@ -168,23 +250,38 @@ class OpenRouterService {
       final response = await _dio.post('/chat/completions', data: requestBody);
 
       if (response.statusCode == 200 && response.data != null) {
-        final choices = response.data['choices'] as List?;
+        final data = response.data;
+        if (data is Map<String, dynamic> && data['error'] != null) {
+          final err = data['error'];
+          final msg = err is Map ? err['message']?.toString() : err.toString();
+          throw Exception(msg ?? 'API returned an error');
+        }
+
+        final choices = data['choices'] as List?;
         if (choices == null || choices.isEmpty) {
           throw Exception('API returned empty choices');
         }
 
-        final content = choices[0]['message']['content'] as String? ?? '';
-        final usage = response.data['usage'] as Map<String, dynamic>?;
+        final messageObj = choices[0]['message'] as Map<String, dynamic>? ?? {};
+        final rawContent = messageObj['content'] as String? ?? '';
+        final rawReasoning =
+            messageObj['reasoning'] ?? messageObj['reasoning_content'];
+        final extracted = _extractThinking(rawContent, rawReasoning);
+
+        final usage = data['usage'] as Map<String, dynamic>?;
 
         int? promptTokens;
         int? completionTokens;
         double? cost;
 
         if (usage != null) {
-          promptTokens = usage['prompt_tokens'] as int?;
-          completionTokens = usage['completion_tokens'] as int?;
+          promptTokens = (usage['prompt_tokens'] as num?)?.toInt();
+          completionTokens = (usage['completion_tokens'] as num?)?.toInt();
+          final apiCost = (usage['cost'] as num?)?.toDouble();
 
-          if (promptTokens != null && completionTokens != null) {
+          if (apiCost != null && apiCost >= 0) {
+            cost = apiCost;
+          } else if (promptTokens != null && completionTokens != null) {
             final pPrice = bot.promptPrice ?? 0.0;
             final cPrice = bot.completionPrice ?? 0.0;
             cost = (promptTokens * pPrice) + (completionTokens * cPrice);
@@ -193,8 +290,10 @@ class OpenRouterService {
 
         return Message(
           id: DateTime.now().millisecondsSinceEpoch.toString(),
+          sessionId: sessionId,
           role: MessageRole.assistant,
-          content: content,
+          content: extracted.content,
+          thinkingContent: extracted.thinking,
           timestamp: DateTime.now(),
           promptTokens: promptTokens,
           completionTokens: completionTokens,
@@ -204,10 +303,7 @@ class OpenRouterService {
         throw Exception('API Error: ${response.statusCode}');
       }
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401) {
-        throw Exception(Languages.errorApiKeyNotInitialized);
-      }
-      throw Exception('${Languages.errorNetworkConnection}: ${e.message}');
+      throw Exception(_extractDioErrorMessage(e));
     }
   }
 }

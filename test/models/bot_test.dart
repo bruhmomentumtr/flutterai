@@ -9,21 +9,20 @@ void main() {
         'name': 'Test Bot',
         'model': 'openai/gpt-4o-mini',
         'iconName': 'chat',
-        'promptPrice': 0.15,
-        'completionPrice': 0.60,
+        'promptPrice': 0.00000015,
+        'completionPrice': 0.00000060,
       });
 
-      expect(bot.promptPrice, 0.15);
-      expect(bot.completionPrice, 0.60);
+      expect(bot.promptPrice, 0.00000015);
+      expect(bot.completionPrice, 0.00000060);
 
-      expect(bot.toJson(), {
-        'id': '1',
-        'name': 'Test Bot',
-        'model': 'openai/gpt-4o-mini',
-        'iconName': 'chat',
-        'promptPrice': 0.15,
-        'completionPrice': 0.6,
-      });
+      final json = bot.toJson();
+      expect(json['id'], '1');
+      expect(json['name'], 'Test Bot');
+      expect(json['model'], 'openai/gpt-4o-mini');
+      expect(json['iconName'], 'chat');
+      expect(json['promptPrice'], 0.00000015);
+      expect(json['completionPrice'], 0.00000060);
     });
 
     test('copyWith updates and clears nullable pricing fields', () {
@@ -32,13 +31,13 @@ void main() {
         name: 'Test Bot',
         model: 'openai/gpt-4o-mini',
         iconName: 'chat',
-        promptPrice: 0.15,
-        completionPrice: 0.60,
+        promptPrice: 0.00000015,
+        completionPrice: 0.00000060,
       );
 
-      final updated = bot.copyWith(promptPrice: 0.20);
-      expect(updated.promptPrice, 0.20);
-      expect(updated.completionPrice, 0.60);
+      final updated = bot.copyWith(promptPrice: 0.00000020);
+      expect(updated.promptPrice, 0.00000020);
+      expect(updated.completionPrice, 0.00000060);
 
       final cleared = updated.copyWith(completionPrice: null);
       expect(cleared.completionPrice, isNull);
@@ -50,25 +49,38 @@ void main() {
         name: 'Test Bot',
         model: 'openai/gpt-4o-mini',
         iconName: 'chat',
-        promptPrice: 0.15,
-        completionPrice: 0.60,
+        promptPrice: 0.00000015,
+        completionPrice: 0.00000060,
       );
 
       expect(
         bot.formattedPricing,
-        'Prompt \$0.15 · Completion \$0.60 per 1M tokens',
+        '\$0.15 / \$0.60 per 1M tkn',
       );
     });
 
-    test('formattedPricing is null when no prices are available', () {
+    test('formattedPricing returns Free for zero-cost models', () {
+      const bot = Bot(
+        id: '2',
+        name: 'Free Bot',
+        model: 'meta-llama/llama-3:free',
+        promptPrice: 0.0,
+        completionPrice: 0.0,
+      );
+
+      expect(bot.isFree, isTrue);
+      expect(bot.formattedPricing, 'Free');
+    });
+
+    test('formattedPricing is empty when no prices are available', () {
       const bot = Bot(
         id: '1',
         name: 'Test Bot',
         model: 'openai/gpt-4o-mini',
-        iconName: 'chat',
       );
 
-      expect(bot.formattedPricing, isNull);
+      expect(bot.isFree, isFalse);
+      expect(bot.formattedPricing, isEmpty);
     });
   });
 }

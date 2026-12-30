@@ -161,4 +161,51 @@ class Languages {
   // bot_editor_dialog.dart
   static const String errorSystemPromptRequired =
       'Lütfen sistem yönergesi girin';
+  static const String buttonDeleteBot = 'Botu Sil';
+  static const String confirmDeleteBot =
+      'Bu botu silmek istediğinize emin misiniz?';
+
+  // Genişletilmiş arayüz metinleri
+  static const String tooltipNewChat = 'Yeni Sohbet';
+  static const String tooltipRefreshModels = 'Modelleri Yenile';
+  static const String tooltipExportMarkdown = 'Sohbeti Markdown Olarak Kopyala';
+  static const String msgExportedToClipboard =
+      'Sohbet Markdown olarak kopyalandı';
+  static const String msgCopiedToClipboard = 'Panoya kopyalandı';
+  static const String msgSettingsSaved = 'Ayarlar kaydedildi';
+  static const String msgModelsRefreshed = 'Model listesi güncellendi';
+  static const String msgNoModelsFetched = 'Modeller yenilenemedi';
+  static const String labelThinkingProcess = 'Düşünme Süreci';
+  static const String labelThinking = 'Düşünüyor...';
+  static const String labelCopy = 'Kopyala';
+  static const String labelCopied = 'Kopyalandı';
+  static const String labelGallery = 'Galeri';
+  static const String labelCamera = 'Fotoğraf Çek';
+  static const String labelChooseImageSource = 'Görsel Ekle';
+  static const String hintSearchModels = 'Model veya bot ara...';
+  static const String hintSearchSessions = 'Sohbetlerde ara...';
+  static const String labelFilterAll = 'Tümü';
+  static const String labelFilterFree = 'Ücretsiz';
+  static const String labelFilterCustom = 'Özel';
+  static const String labelActive = 'Aktif';
+  static const String labelJustNow = 'Az önce';
+  static const String labelMessagesCount = 'mesaj';
+  static const String labelStartNewChat = 'Yeni bir sohbet başlatın';
+  static const String labelApiConfig = 'API Yapılandırması';
+  static const String labelDisplay = 'Görünüm';
+  static const String labelModelSettings = 'Model Ayarları';
+  static const String labelMaterialYou = 'Material You';
+  static const String labelMaterialYouDesc = 'Sistem dinamik renklerini kullan';
+  static const String labelThemeMode = 'Tema Modu';
+  static const String labelThemeModeDesc = 'Tercih ettiğiniz temayı seçin';
+  static const String labelApiConnected = 'Bağlı';
+  static const String labelApiNotConfigured = 'Ayarlanmadı';
+  static const String labelOpenSettings = 'Ayarları Aç';
+  static const String labelDiagnostics = 'Tanı Bilgileri';
+  static const String labelUsage = 'Harcama';
+  static const String labelDismiss = 'Kapat';
+  static const String labelSessionFallback = 'Sohbet';
+  static const String featureMultiModels = 'Çoklu Yapay Zeka Modelleri';
+  static const String featurePrivacy = 'Gizlilik Öncelikli';
+  static const String featureFast = 'Hızlı ve Güvenilir';
 }

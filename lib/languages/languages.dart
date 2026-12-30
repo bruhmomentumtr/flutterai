@@ -158,4 +158,50 @@ class Languages {
   // bot_editor_dialog.dart
   static const String errorSystemPromptRequired =
       'Please enter a system prompt';
+  static const String buttonDeleteBot = 'Delete Bot';
+  static const String confirmDeleteBot =
+      'Are you sure you want to delete this bot?';
+
+  // Extended UI strings (chat, sessions, settings, bot picker, attachments)
+  static const String tooltipNewChat = 'New Chat';
+  static const String tooltipRefreshModels = 'Refresh Models';
+  static const String tooltipExportMarkdown = 'Copy Chat as Markdown';
+  static const String msgExportedToClipboard = 'Chat copied as Markdown';
+  static const String msgCopiedToClipboard = 'Copied to clipboard';
+  static const String msgSettingsSaved = 'Settings saved';
+  static const String msgModelsRefreshed = 'Model list updated';
+  static const String msgNoModelsFetched = 'Could not refresh models';
+  static const String labelThinkingProcess = 'Reasoning';
+  static const String labelThinking = 'Thinking...';
+  static const String labelCopy = 'Copy';
+  static const String labelCopied = 'Copied';
+  static const String labelGallery = 'Photo Library';
+  static const String labelCamera = 'Take Photo';
+  static const String labelChooseImageSource = 'Attach Image';
+  static const String hintSearchModels = 'Search models or bots...';
+  static const String hintSearchSessions = 'Search conversations...';
+  static const String labelFilterAll = 'All';
+  static const String labelFilterFree = 'Free';
+  static const String labelFilterCustom = 'Custom';
+  static const String labelActive = 'Active';
+  static const String labelJustNow = 'Just now';
+  static const String labelMessagesCount = 'messages';
+  static const String labelStartNewChat = 'Start a new conversation';
+  static const String labelApiConfig = 'API Configuration';
+  static const String labelDisplay = 'Display';
+  static const String labelModelSettings = 'Model Settings';
+  static const String labelMaterialYou = 'Material You';
+  static const String labelMaterialYouDesc = 'Use system dynamic colors';
+  static const String labelThemeMode = 'Theme Mode';
+  static const String labelThemeModeDesc = 'Choose your preferred theme';
+  static const String labelApiConnected = 'Connected';
+  static const String labelApiNotConfigured = 'Not configured';
+  static const String labelOpenSettings = 'Open Settings';
+  static const String labelDiagnostics = 'Diagnostics';
+  static const String labelUsage = 'Spent';
+  static const String labelDismiss = 'Dismiss';
+  static const String labelSessionFallback = 'Conversation';
+  static const String featureMultiModels = 'Multiple AI Models';
+  static const String featurePrivacy = 'Privacy First';
+  static const String featureFast = 'Fast & Reliable';
 }

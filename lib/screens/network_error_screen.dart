@@ -4,14 +4,15 @@
 import 'package:flutter/material.dart';
 import '../services/network_service.dart';
 import '../languages/languages.dart';
+import '../core/theme/app_spacing.dart';
 
 class NetworkErrorScreen extends StatefulWidget {
   final VoidCallback onRetry;
 
   const NetworkErrorScreen({
-    Key? key,
+    super.key,
     required this.onRetry,
-  }) : super(key: key);
+  });
 
   @override
   State<NetworkErrorScreen> createState() => _NetworkErrorScreenState();
@@ -22,9 +23,7 @@ class _NetworkErrorScreenState extends State<NetworkErrorScreen> {
   Map<String, dynamic> _diagnostics = {};
 
   Future<void> _checkConnection() async {
-    setState(() {
-      _isLoading = true;
-    });
+    setState(() => _isLoading = true);
 
     bool isConnected = false;
     Map<String, dynamic> diagnostics = {};
@@ -35,9 +34,7 @@ class _NetworkErrorScreenState extends State<NetworkErrorScreen> {
       diagnostics = {'error': e.toString()};
     }
 
-    if (!mounted) {
-      return;
-    }
+    if (!mounted) return;
 
     setState(() {
       _isLoading = false;
@@ -51,91 +48,113 @@ class _NetworkErrorScreenState extends State<NetworkErrorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text(Languages.textConnectionError),
+        centerTitle: true,
       ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.signal_wifi_off,
-                size: 80,
-                color: Theme.of(context).colorScheme.onErrorContainer,
-              ),
-              const SizedBox(height: 24),
-              Text(
-                Languages.textNoInternet,
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: Theme.of(context).colorScheme.onErrorContainer,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                Languages.textCheckConnection,
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.onErrorContainer),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 32),
-              FilledButton.icon(
-                onPressed: _isLoading ? null : _checkConnection,
-                icon: _isLoading
-                    ? Container(
-                        width: 24,
-                        height: 24,
-                        padding: const EdgeInsets.all(2.0),
-                        child: CircularProgressIndicator(
-                          color: Theme.of(context).colorScheme.onError,
-                          strokeWidth: 3,
-                        ),
-                      )
-                    : Icon(Icons.refresh,
-                        color: Theme.of(context).colorScheme.onErrorContainer),
-                label: Text(
-                  _isLoading ? Languages.textChecking : Languages.textRetry,
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.onErrorContainer),
-                ),
-                style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.errorContainer,
-                ),
-              ),
-              if (_diagnostics.isNotEmpty) ...[
-                const SizedBox(height: 40),
-                const Text(
-                  'Tanı Bilgileri:',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color:
-                        Theme.of(context).colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(12),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 88,
+                    height: 88,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: scheme.errorContainer,
+                    ),
+                    child: Icon(
+                      Icons.wifi_off_rounded,
+                      size: 42,
+                      color: scheme.onErrorContainer,
+                    ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: _diagnostics.entries.map((entry) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Text(
-                          '${entry.key}: ${entry.value}',
-                          style: const TextStyle(fontFamily: 'monospace'),
-                        ),
-                      );
-                    }).toList(),
+                  const SizedBox(height: AppSpacing.lg),
+                  Text(
+                    Languages.textNoInternet,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                    textAlign: TextAlign.center,
                   ),
-                ),
-              ],
-            ],
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    Languages.textCheckConnection,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
+                  FilledButton.icon(
+                    onPressed: _isLoading ? null : _checkConnection,
+                    icon: _isLoading
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              color: scheme.onPrimary,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        : const Icon(Icons.refresh_rounded),
+                    label: Text(
+                      _isLoading ? Languages.textChecking : Languages.textRetry,
+                    ),
+                  ),
+                  if (_diagnostics.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.xl),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        Languages.labelDiagnostics,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest
+                            .withValues(alpha: 0.6),
+                        borderRadius: AppSpacing.borderRadiusMd,
+                        border: Border.all(
+                          color: scheme.outlineVariant.withValues(alpha: 0.6),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: _diagnostics.entries.map((entry) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Text(
+                              '${entry.key}: ${entry.value}',
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
