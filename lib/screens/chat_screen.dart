@@ -132,6 +132,7 @@ class _ChatScreenState extends State<ChatScreen> {
       builder: (dialogContext) => BotEditorDialog(
         bot: bot,
         availableModels: botProvider.bots.map((b) => b.model).toList(),
+        catalogModels: botProvider.catalogModels,
         onSave: (savedBot) async {
           if (bot == null) {
             await botProvider.addBot(savedBot);
@@ -337,6 +338,14 @@ class _ChatScreenState extends State<ChatScreen> {
                 onSelectBot: (bot) => chatProvider.selectBot(bot),
                 onAddBot: () => _showBotEditorDialog(context),
                 onEditBot: (bot) => _showBotEditorDialog(context, bot: bot),
+                onDeleteBot: (bot) async {
+                  await botProvider.deleteBot(bot.id);
+                  chatProvider.syncSelectedBot(botProvider.bots);
+                },
+                onResetBots: () async {
+                  await botProvider.resetToDefaultBots();
+                  chatProvider.syncSelectedBot(botProvider.bots);
+                },
               ),
             ),
             if (chatProvider.error != null)

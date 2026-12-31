@@ -4,21 +4,27 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:uuid/uuid.dart';
 import '../models/bot.dart';
 import '../settingsvariables/default_settings_variables.dart';
 import '../languages/languages.dart';
 
 class BotProvider extends ChangeNotifier {
   List<Bot> _bots = [];
+  List<Bot> _catalogModels = [];
   bool _isLoading = false;
   String? _error;
 
+  /// User's curated bot list (default bots + user-created bots).
   List<Bot> get bots => _bots;
+
+  /// Full OpenRouter model catalog fetched from the API (used when adding/editing bots).
+  List<Bot> get catalogModels => List.unmodifiable(_catalogModels);
+
   bool get isLoading => _isLoading;
   String? get error => _error;
 
   static const String _botsKey = 'saved_bots';
+  static const String _curatedMigrationKey = 'bots_migrated_curated_v1';
 
   Future<void>? _loadFuture;
 
@@ -31,6 +37,16 @@ class BotProvider extends ChangeNotifier {
   Future<void> initializeBots() async {
     _loadFuture ??= _loadBots();
     await _loadFuture;
+  }
+
+  /// Identifies entries that were previously auto-dumped from OpenRouter's
+  /// `/models` endpoint rather than created by the user or `defaultBots`.
+  bool _isAutoDumpedApiModel(Bot bot) {
+    return bot.id == bot.model &&
+        bot.id.contains('/') &&
+        (bot.systemPrompt == null || bot.systemPrompt!.trim().isEmpty) &&
+        bot.temperature == null &&
+        bot.maxTokens == null;
   }
 
   // Load saved bots from SharedPreferences or use default bots
@@ -47,9 +63,26 @@ class BotProvider extends ChangeNotifier {
           final Map<String, dynamic> json = jsonDecode(jsonStr);
           return Bot.fromJson(json);
         }).toList();
+
+        // One-time cleanup: remove hundreds of API models that older builds
+        // automatically dumped into the user's bot list while preserving all
+        // default bots and user-customized bots.
+        final migrated = prefs.getBool(_curatedMigrationKey) ?? false;
+        if (!migrated) {
+          final hadAutoDumped = _bots.any(_isAutoDumpedApiModel);
+          if (hadAutoDumped) {
+            _bots = _bots.where((b) => !_isAutoDumpedApiModel(b)).toList();
+            if (_bots.isEmpty) {
+              _bots = List.from(defaultBots);
+            }
+            await _saveBotsToPrefs();
+          }
+          await prefs.setBool(_curatedMigrationKey, true);
+        }
       } else {
         _bots = List.from(defaultBots);
         await _saveBotsToPrefs();
+        await prefs.setBool(_curatedMigrationKey, true);
       }
     } catch (e) {
       _error = '${Languages.msgErrorLoadingBots}: $e';
@@ -72,7 +105,7 @@ class BotProvider extends ChangeNotifier {
     }
   }
 
-  // Add a new bot
+  // Add a new bot to the user's curated list
   Future<void> addBot(Bot bot) async {
     _bots.add(bot);
     await _saveBotsToPrefs();
@@ -89,61 +122,65 @@ class BotProvider extends ChangeNotifier {
     }
   }
 
-  // Apply pricing updates from API
+  // Restore default curated bots list
+  Future<void> resetToDefaultBots() async {
+    final priceMap = <String, Bot>{
+      for (final m in _catalogModels) m.model: m,
+    };
+    _bots = defaultBots.map((bot) {
+      final catalogMatch = priceMap[bot.model];
+      if (catalogMatch == null) return bot;
+      return bot.copyWith(
+        promptPrice: catalogMatch.promptPrice,
+        completionPrice: catalogMatch.completionPrice,
+      );
+    }).toList();
+    await _saveBotsToPrefs();
+    notifyListeners();
+  }
+
+  // Apply pricing updates from API and cache catalog models for the bot editor
   Future<void> updateBotPrices(List<Bot> updatedBotsWithPricing) async {
-    await _syncWithApiBots(updatedBotsWithPricing);
+    await syncWithApiBots(updatedBotsWithPricing);
   }
 
-  /// Sync the local bot list with the latest data fetched from the API.
+  /// Store the latest OpenRouter model catalog in [catalogModels] (for use
+  /// inside the Add/Edit Bot searchable model picker) and refresh pricing on
+  /// bots that already exist in the user's curated [bots] list.
   ///
-  /// - For every existing bot whose `model` is also present in [apiBots],
-  ///   pricing is refreshed while user customizations (name, systemPrompt,
-  ///   temperature, maxTokens, iconName) are preserved.
-  /// - For every bot in [apiBots] that does not yet exist locally (matched
-  ///   by `model`), a new `Bot` is appended so the user can pick any model
-  ///   OpenRouter exposes.
+  /// Does NOT automatically add all API models into [bots].
   Future<void> syncWithApiBots(List<Bot> apiBots) async {
-    await _syncWithApiBots(apiBots);
-  }
-
-  Future<void> _syncWithApiBots(List<Bot> apiBots) async {
     if (apiBots.isEmpty) return;
 
-    final existingModels = _bots.map((b) => b.model).toSet();
+    final seen = <String>{};
+    _catalogModels = [
+      for (final b in apiBots)
+        if (b.model.trim().isNotEmpty && seen.add(b.model.trim())) b,
+    ];
 
     final priceMap = <String, Map<String, double?>>{
-      for (var b in apiBots)
+      for (final b in _catalogModels)
         b.model: {'prompt': b.promptPrice, 'completion': b.completionPrice},
     };
 
-    // 1) Refresh pricing for bots the user already has.
+    bool anyBotUpdated = false;
     _bots = _bots.map((bot) {
       final pricing = priceMap[bot.model];
       if (pricing == null) return bot;
+      if (bot.promptPrice == pricing['prompt'] &&
+          bot.completionPrice == pricing['completion']) {
+        return bot;
+      }
+      anyBotUpdated = true;
       return bot.copyWith(
         promptPrice: pricing['prompt'],
         completionPrice: pricing['completion'],
       );
     }).toList();
 
-    // 2) Add new models returned by the API (without touching user's
-    //    customized entries above or inserting duplicates).
-    for (final apiBot in apiBots) {
-      if (existingModels.contains(apiBot.model)) continue;
-      existingModels.add(apiBot.model);
-
-      _bots.add(Bot(
-        id: apiBot.id.isNotEmpty ? apiBot.id : const Uuid().v4(),
-        name: apiBot.name.isNotEmpty ? apiBot.name : apiBot.model,
-        model: apiBot.model,
-        description: apiBot.description,
-        promptPrice: apiBot.promptPrice,
-        completionPrice: apiBot.completionPrice,
-        iconName: 'smart_toy',
-      ));
+    if (anyBotUpdated) {
+      await _saveBotsToPrefs();
     }
-
-    await _saveBotsToPrefs();
     notifyListeners();
   }
 

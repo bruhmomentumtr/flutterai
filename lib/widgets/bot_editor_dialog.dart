@@ -11,6 +11,7 @@ import 'bot_selection.dart';
 class BotEditorDialog extends StatefulWidget {
   final Bot? bot;
   final List<String> availableModels;
+  final List<Bot> catalogModels;
   final Function(Bot)? onSave;
   final Future<void> Function(Bot)? onDelete;
 
@@ -18,6 +19,7 @@ class BotEditorDialog extends StatefulWidget {
     super.key,
     this.bot,
     this.availableModels = const [],
+    this.catalogModels = const [],
     this.onSave,
     this.onDelete,
   });
@@ -30,8 +32,10 @@ class _BotEditorDialogState extends State<BotEditorDialog> {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _nameController;
   late TextEditingController _systemPromptController;
-  late List<String> _uniqueModels;
+  late List<Bot> _modelCatalog;
   late String _selectedModel;
+  double? _selectedPromptPrice;
+  double? _selectedCompletionPrice;
   double _temperature = 0.7;
   double _maxTokens = 2048;
   String _selectedIcon = 'smart_toy';
@@ -57,28 +61,60 @@ class _BotEditorDialogState extends State<BotEditorDialog> {
     _systemPromptController =
         TextEditingController(text: widget.bot?.systemPrompt ?? '');
 
+    // Build deduplicated searchable model catalog (OpenRouter catalog first,
+    // then fallback string models so offline editing also works smoothly).
     final seen = <String>{};
-    _uniqueModels = [
-      for (final m in widget.availableModels)
-        if (m.trim().isNotEmpty && seen.add(m.trim())) m.trim(),
-    ];
+    _modelCatalog = [];
+    for (final m in widget.catalogModels) {
+      final slug = m.model.trim();
+      if (slug.isNotEmpty && seen.add(slug)) {
+        _modelCatalog.add(m);
+      }
+    }
+    for (final raw in widget.availableModels) {
+      final slug = raw.trim();
+      if (slug.isNotEmpty && seen.add(slug)) {
+        _modelCatalog.add(Bot(id: slug, name: slug, model: slug));
+      }
+    }
 
     final initialModel = widget.bot?.model.trim();
     if (initialModel != null && initialModel.isNotEmpty) {
       if (!seen.contains(initialModel)) {
-        _uniqueModels.insert(0, initialModel);
+        _modelCatalog.insert(
+          0,
+          Bot(
+            id: initialModel,
+            name: widget.bot?.name ?? initialModel,
+            model: initialModel,
+            promptPrice: widget.bot?.promptPrice,
+            completionPrice: widget.bot?.completionPrice,
+          ),
+        );
       }
       _selectedModel = initialModel;
-    } else if (_uniqueModels.isNotEmpty) {
-      _selectedModel = _uniqueModels.first;
+      _selectedPromptPrice = widget.bot?.promptPrice;
+      _selectedCompletionPrice = widget.bot?.completionPrice;
+    } else if (_modelCatalog.isNotEmpty) {
+      final first = _modelCatalog.first;
+      _selectedModel = first.model;
+      _selectedPromptPrice = first.promptPrice;
+      _selectedCompletionPrice = first.completionPrice;
     } else {
       _selectedModel = 'openai/gpt-4o-mini';
-      _uniqueModels = [_selectedModel];
+      _modelCatalog = [
+        const Bot(
+          id: 'openai/gpt-4o-mini',
+          name: 'GPT-4o Mini',
+          model: 'openai/gpt-4o-mini',
+        ),
+      ];
     }
 
     _temperature = (widget.bot?.temperature ?? 0.7).clamp(0.0, 2.0);
-    _maxTokens =
-        (widget.bot?.maxTokens ?? 2048).toDouble().clamp(_minMaxTokens, _maxMaxTokens);
+    _maxTokens = (widget.bot?.maxTokens ?? 2048)
+        .toDouble()
+        .clamp(_minMaxTokens, _maxMaxTokens);
     _selectedIcon = widget.bot?.iconName ?? 'smart_toy';
   }
 
@@ -87,6 +123,32 @@ class _BotEditorDialogState extends State<BotEditorDialog> {
     _nameController.dispose();
     _systemPromptController.dispose();
     super.dispose();
+  }
+
+  Bot? get _selectedCatalogEntry =>
+      _modelCatalog.where((m) => m.model == _selectedModel).firstOrNull;
+
+  Future<void> _openModelSearchSheet() async {
+    final picked = await showModalBottomSheet<Bot>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ModelCatalogPickerSheet(
+        modelCatalog: _modelCatalog,
+        selectedModel: _selectedModel,
+      ),
+    );
+
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedModel = picked.model;
+        _selectedPromptPrice = picked.promptPrice;
+        _selectedCompletionPrice = picked.completionPrice;
+        if (widget.bot == null && _nameController.text.trim().isEmpty) {
+          _nameController.text = picked.name;
+        }
+      });
+    }
   }
 
   void _saveBot() {
@@ -102,8 +164,8 @@ class _BotEditorDialogState extends State<BotEditorDialog> {
       temperature: _temperature,
       maxTokens: _maxTokens.round(),
       iconName: _selectedIcon,
-      promptPrice: widget.bot?.promptPrice,
-      completionPrice: widget.bot?.completionPrice,
+      promptPrice: _selectedPromptPrice,
+      completionPrice: _selectedCompletionPrice,
     );
 
     widget.onSave?.call(savedBot);
@@ -148,6 +210,8 @@ class _BotEditorDialogState extends State<BotEditorDialog> {
     final scheme = theme.colorScheme;
     final isNewBot = widget.bot == null;
     final title = isNewBot ? Languages.titleCreateBot : Languages.titleEditBot;
+    final catalogMatch = _selectedCatalogEntry;
+    final pricingText = catalogMatch?.formattedPricing ?? '';
 
     return AlertDialog(
       title: Row(
@@ -198,28 +262,50 @@ class _BotEditorDialogState extends State<BotEditorDialog> {
                   },
                 ),
                 const SizedBox(height: AppSpacing.md),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedModel,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: Languages.labelModel,
+                Text(
+                  Languages.labelModel,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: scheme.onSurfaceVariant,
                   ),
-                  items: _uniqueModels
-                      .map(
-                        (m) => DropdownMenuItem(
-                          value: m,
-                          child: Text(
-                            m,
-                            overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 6),
+                InkWell(
+                  borderRadius: AppSpacing.borderRadiusMd,
+                  onTap: _openModelSearchSheet,
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search_rounded),
+                      suffixIcon: Icon(Icons.unfold_more_rounded),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: 12,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _selectedModel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      )
-                      .toList(),
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() => _selectedModel = val);
-                    }
-                  },
+                        if (pricingText.isNotEmpty)
+                          Text(
+                            pricingText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Text(
@@ -368,6 +454,280 @@ class _BotEditorDialogState extends State<BotEditorDialog> {
               Text(isNewBot ? Languages.buttonCreate : Languages.buttonUpdate),
         ),
       ],
+    );
+  }
+}
+
+class _ModelCatalogPickerSheet extends StatefulWidget {
+  final List<Bot> modelCatalog;
+  final String selectedModel;
+
+  const _ModelCatalogPickerSheet({
+    required this.modelCatalog,
+    required this.selectedModel,
+  });
+
+  @override
+  State<_ModelCatalogPickerSheet> createState() =>
+      _ModelCatalogPickerSheetState();
+}
+
+class _ModelCatalogPickerSheetState extends State<_ModelCatalogPickerSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+  bool _onlyFree = false;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final trimmedQuery = _query.trim();
+    final lowerQuery = trimmedQuery.toLowerCase();
+
+    final filtered = widget.modelCatalog.where((entry) {
+      if (_onlyFree && !entry.isFree) return false;
+      if (lowerQuery.isEmpty) return true;
+      return entry.model.toLowerCase().contains(lowerQuery) ||
+          entry.name.toLowerCase().contains(lowerQuery);
+    }).toList();
+
+    final hasExactMatch = trimmedQuery.isNotEmpty &&
+        widget.modelCatalog.any((e) => e.model.toLowerCase() == lowerQuery);
+
+    return FractionallySizedBox(
+      heightFactor: 0.85,
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: AppSpacing.md,
+          right: AppSpacing.md,
+          top: AppSpacing.sm,
+          bottom: MediaQuery.of(context).viewInsets.bottom + AppSpacing.md,
+        ),
+        child: Column(
+          children: [
+            Container(
+              width: 38,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+              decoration: BoxDecoration(
+                color: scheme.outlineVariant,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+              ),
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    Languages.titleSelectModel,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+                  ),
+                  child: Text(
+                    '${filtered.length}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: _searchController,
+              decoration: InputDecoration(
+                hintText: Languages.hintSearchOpenRouterModels,
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: _query.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _query = '');
+                        },
+                      )
+                    : null,
+              ),
+              onChanged: (val) => setState(() => _query = val),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Row(
+              children: [
+                ChoiceChip(
+                  label: const Text(Languages.labelFilterAll),
+                  selected: !_onlyFree,
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _onlyFree = false),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                ChoiceChip(
+                  label: const Text(Languages.labelFilterFree),
+                  selected: _onlyFree,
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _onlyFree = true),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            if (trimmedQuery.isNotEmpty && !hasExactMatch)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: AppSpacing.borderRadiusMd,
+                    side: BorderSide(
+                      color: scheme.primary.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  tileColor: scheme.primaryContainer.withValues(alpha: 0.25),
+                  leading: Icon(Icons.add_circle_outline_rounded,
+                      color: scheme.primary),
+                  title: Text(
+                    '${Languages.labelUseCustomModel}: $trimmedQuery',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () {
+                    Navigator.pop(
+                      context,
+                      Bot(
+                        id: trimmedQuery,
+                        name: trimmedQuery,
+                        model: trimmedQuery,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            Expanded(
+              child: ListView.separated(
+                itemCount: filtered.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 6),
+                itemBuilder: (context, index) {
+                  final entry = filtered[index];
+                  final isSelected = entry.model == widget.selectedModel;
+                  final pricing = entry.formattedPricing;
+
+                  return Material(
+                    color: isSelected
+                        ? scheme.primaryContainer.withValues(alpha: 0.45)
+                        : scheme.surfaceContainerLowest.withValues(alpha: 0.7),
+                    borderRadius: AppSpacing.borderRadiusMd,
+                    child: InkWell(
+                      borderRadius: AppSpacing.borderRadiusMd,
+                      onTap: () => Navigator.pop(context, entry),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: AppSpacing.borderRadiusMd,
+                          border: Border.all(
+                            color: isSelected
+                                ? scheme.primary
+                                : scheme.outlineVariant.withValues(alpha: 0.5),
+                            width: isSelected ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          entry.name,
+                                          style: theme.textTheme.titleSmall
+                                              ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      if (entry.isFree) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: scheme.secondaryContainer,
+                                            borderRadius: BorderRadius.circular(
+                                              AppSpacing.radiusFull,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            Languages.labelFilterFree,
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w600,
+                                              color:
+                                                  scheme.onSecondaryContainer,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    entry.isFree || pricing.isEmpty
+                                        ? entry.model
+                                        : '${entry.model} · $pricing',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (isSelected)
+                              Icon(
+                                Icons.check_circle_rounded,
+                                size: 18,
+                                color: scheme.primary,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

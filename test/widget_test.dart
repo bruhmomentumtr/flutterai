@@ -116,4 +116,86 @@ void main() {
     service.init('   ');
     expect(service.isInitialized, isFalse);
   });
+
+  test('BotProvider keeps user bots curated while storing API catalog separately',
+      () async {
+    final botProvider = BotProvider(autoLoad: false);
+    await botProvider.initializeBots();
+    final initialCount = botProvider.bots.length;
+
+    await botProvider.syncWithApiBots(const [
+      Bot(
+        id: 'openai/gpt-4o-mini',
+        name: 'OpenAI: GPT-4o Mini',
+        model: 'openai/gpt-4o-mini',
+        promptPrice: 0.00000015,
+        completionPrice: 0.00000060,
+      ),
+      Bot(
+        id: 'meta-llama/llama-3.3-70b-instruct:free',
+        name: 'Meta: Llama 3.3 70B',
+        model: 'meta-llama/llama-3.3-70b-instruct:free',
+        promptPrice: 0.0,
+        completionPrice: 0.0,
+      ),
+    ]);
+
+    // User's bot list should NOT grow with all API models
+    expect(botProvider.bots.length, initialCount);
+    // Catalog holds the fetched OpenRouter models for BotEditorDialog search
+    expect(botProvider.catalogModels.length, 2);
+    // Existing bot pricing should be refreshed
+    final gptMini = botProvider.getBotByModel('openai/gpt-4o-mini');
+    expect(gptMini?.promptPrice, 0.00000015);
+  });
+
+  testWidgets('BotEditorDialog searchable model picker selects from catalog',
+      (WidgetTester tester) async {
+    Bot? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BotEditorDialog(
+            catalogModels: const [
+              Bot(
+                id: 'openai/gpt-4o-mini',
+                name: 'GPT-4o Mini',
+                model: 'openai/gpt-4o-mini',
+                promptPrice: 0.00000015,
+                completionPrice: 0.00000060,
+              ),
+              Bot(
+                id: 'anthropic/claude-sonnet-4.5',
+                name: 'Claude Sonnet 4.5',
+                model: 'anthropic/claude-sonnet-4.5',
+                promptPrice: 0.000003,
+                completionPrice: 0.000015,
+              ),
+            ],
+            onSave: (b) => saved = b,
+          ),
+        ),
+      ),
+    );
+
+    // Open searchable model picker
+    await tester.tap(find.text('openai/gpt-4o-mini'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(Languages.titleSelectModel), findsOneWidget);
+
+    // Pick Claude Sonnet 4.5
+    await tester.tap(find.text('Claude Sonnet 4.5'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('anthropic/claude-sonnet-4.5'), findsOneWidget);
+
+    // Save the new bot
+    await tester.tap(find.text(Languages.buttonCreate));
+    await tester.pumpAndSettle();
+
+    expect(saved, isNotNull);
+    expect(saved!.model, 'anthropic/claude-sonnet-4.5');
+    expect(saved!.promptPrice, 0.000003);
+  });
 }

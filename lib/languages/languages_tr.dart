@@ -208,4 +208,11 @@ class Languages {
   static const String featureMultiModels = 'Çoklu Yapay Zeka Modelleri';
   static const String featurePrivacy = 'Gizlilik Öncelikli';
   static const String featureFast = 'Hızlı ve Güvenilir';
+  static const String titleSelectModel = 'OpenRouter Modeli Seç';
+  static const String hintSearchOpenRouterModels =
+      'OpenRouter modeli ara veya ID yaz...';
+  static const String labelUseCustomModel = 'Özel model ID kullan';
+  static const String labelResetDefaultBots = 'Varsayılan botları geri yükle';
+  static const String confirmResetDefaultBots =
+      'Varsayılan bot listesi geri yüklensin mi? Özel botlarınız değişecektir.';
 }

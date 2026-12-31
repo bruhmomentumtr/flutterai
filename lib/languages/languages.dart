@@ -204,4 +204,11 @@ class Languages {
   static const String featureMultiModels = 'Multiple AI Models';
   static const String featurePrivacy = 'Privacy First';
   static const String featureFast = 'Fast & Reliable';
+  static const String titleSelectModel = 'Select OpenRouter Model';
+  static const String hintSearchOpenRouterModels =
+      'Search OpenRouter models or type ID...';
+  static const String labelUseCustomModel = 'Use custom model ID';
+  static const String labelResetDefaultBots = 'Reset default bots';
+  static const String confirmResetDefaultBots =
+      'Restore the default bot list? Custom bots will be replaced.';
 }
